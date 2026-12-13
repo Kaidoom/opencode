@@ -1,7 +1,7 @@
 import type { SessionInfo, SessionMessageUser } from "@opencode/client/promise"
 import type { ComposerSelection } from "@/composer/adapter"
 import { createSimpleContext } from "@opencode/ui/context"
-import { produce } from "solid-js/store"
+import { produce, unwrap } from "solid-js/store"
 import { Persist, persisted, removePersisted, draftPersistedKeys } from "@/runtime/persistence/storage"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { usePluginServers } from "@/runtime/plugin/servers"
@@ -67,8 +67,8 @@ export type Tab = typeof TabStorage.Tab.Type
 
 export type PendingSession = {
   draft: DraftTab
-  message: SessionMessageUser
-  selection: ComposerSelection
+  message?: SessionMessageUser
+  selection?: ComposerSelection
   composer: ComposerState
   view: Accessor<NewSessionStartView>
 }
@@ -714,6 +714,14 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
 
             if (!dispatchPromotion({ type: "complete.start", key, attempt, target })) return
             await memory.get<ComposerState>(key, "prompt")?.ready.promise
+
+            // Starting without a send carries the entire unsent composer, including attachments and cursor.
+            if (!preview.message) {
+              const original = memory.get<ComposerState>(tabKey(draft), "prompt")
+
+              if (original) target.store[1](structuredClone(unwrap(original.store[0]())))
+            }
+
             await commitPromotion(() => ({ type: "complete.settled", key, attempt }))
           },
           async rollback(worktree?: string) {

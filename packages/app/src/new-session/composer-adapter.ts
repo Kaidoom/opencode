@@ -4,6 +4,7 @@ import { Session } from "@opencode/schema/session"
 import { createMemo, createSignal, onCleanup, startTransition, untrack } from "solid-js"
 import type { ComposerSession, NewSessionComposerAdapter } from "@/composer/adapter"
 import { useComposerState } from "@/composer/persistence"
+import { currentSelection } from "@/composer/submit"
 import { createComposerControls, createComposerModelSelection } from "@/composer/selection"
 import { createComposerProjectControls } from "./project/controller"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -62,7 +63,7 @@ export function createNewSessionStartStore() {
     ) {
       const result = transitionNewSessionStart(untrack(state), event)
 
-      if (!isNewSessionStartActive(result.state)) return false
+      if (result.state === untrack(state) || !isNewSessionStartActive(result.state)) return false
       runner = { attempt: result.state.attempt, run: open(result.state.attempt) }
       commit(result)
 
@@ -95,14 +96,15 @@ export function createNewSessionComposerAdapter(props: {
   const model = createComposerModelSelection({ agent: () => local.agent.current() })
   const controls = createComposerControls({ model })
 
-  const adapter: NewSessionComposerAdapter = {
+  const adapter = {
     kind: "new-session",
     state,
     ready: prompt.ready,
     controls,
     working: () => false,
     submitted: props.submitted,
-    start(selection, submission, message) {
+    start(...args: [] | Parameters<NewSessionComposerAdapter["start"]>): Promise<Started> {
+      const [selection = currentSelection({ adapter }), submission, message] = args
       const projectDirectory = props.root()
       const worktree = props.worktree()
       const directory = worktree === "main" ? projectDirectory : worktree
@@ -206,8 +208,8 @@ export function createNewSessionComposerAdapter(props: {
                 await data.session
                   .create({
                     id: effect.sessionID,
-                    agent: selection.agent,
-                    model: {
+                    agent: selection?.agent,
+                    model: selection && {
                       id: selection.model.modelID,
                       providerID: selection.model.providerID,
                       variant: selection.variant,
@@ -232,25 +234,25 @@ export function createNewSessionComposerAdapter(props: {
             }
 
             if (effect.type === "session.promote") {
+              const target = prompt.capture(
+                { dir: base64Encode(effect.directory), id: effect.sessionID },
+                { server: server.key, scope: serverSDK.scope },
+              )
+
               const cleanupReady = startTransition(() => {
-                local.session.promote(effect.directory, effect.sessionID, {
-                  agent: selection.agent,
-                  model: selection.model,
-                  variant: selection.variant,
-                  choices: model.remembered(),
-                })
-                submission.retarget(
-                  prompt.capture(
-                    { dir: base64Encode(effect.directory), id: effect.sessionID },
-                    { server: server.key, scope: serverSDK.scope },
-                  ),
-                  { preserveDraft: true },
-                )
+                if (selection)
+                  local.session.promote(effect.directory, effect.sessionID, {
+                    agent: selection.agent,
+                    model: selection.model,
+                    variant: selection.variant,
+                    choices: model.remembered(),
+                  })
+                submission?.retarget(target, { preserveDraft: true })
               })
 
               settled.resolve({
                 cleanupReady,
-                complete: () => pending.complete(submission.target()),
+                complete: () => pending.complete(submission?.target() ?? target),
                 session: createdSession(effect.sessionID, effect.directory),
               })
 
@@ -284,7 +286,7 @@ export function createNewSessionComposerAdapter(props: {
 
       return settled.promise
     },
-  }
+  } satisfies NewSessionComposerAdapter
 
   const createdSession = (id: Session.ID, directory: string): ComposerSession => ({
     id,
@@ -299,6 +301,15 @@ export function createNewSessionComposerAdapter(props: {
 
   return {
     adapter,
+    async startEmpty() {
+      const started = await adapter.start()
+
+      if (!started) return
+      await started.cleanupReady
+      await started.complete?.()
+
+      return started.session.id
+    },
     project: createComposerProjectControls({ draftId: props.draftID, worktree: props.worktree }),
     model,
     ready: prompt.ready,

@@ -158,7 +158,15 @@ function MainShell(props: ParentProps) {
   const organizedSidebar = () =>
     preferences.appearance.tabLayout() === "vertical" && preferences.general.sidebarOrganize() !== "list"
 
-  const toggleSidebar = () => preferences.appearance.setSidebarOpen(!preferences.appearance.sidebarOpen())
+  const toggleSidebar = () => {
+    if (!verticalTabs()) {
+      preferences.appearance.showTemporarySidebar()
+
+      return
+    }
+
+    preferences.appearance.setSidebarOpen(!preferences.appearance.sidebarOpen())
+  }
 
   // How far closed the docked sidebar is, and how far in its peek has it, undefined while it isn't peeking.
   const sidebar: SidebarPose = {
@@ -251,10 +259,11 @@ function MainShell(props: ParentProps) {
   })
 
   command.register("sidebar", () =>
-    verticalTabs()
+    !mobile()
       ? [
           {
             ...sidebarToggleCommand,
+            editable: true,
             title: language.t("command.sidebar.toggle"),
             category: language.t("command.category.view"),
             onSelect: toggleSidebar,

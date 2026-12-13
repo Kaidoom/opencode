@@ -2,7 +2,6 @@ import { createMemo, lazy, onCleanup, Show, Suspense } from "solid-js"
 import { Icon } from "@opencode/ui/icon"
 import { Menu } from "@opencode/ui/menu"
 import {
-  Command,
   createKeyed,
   MenuItem,
   Panel,
@@ -80,9 +79,10 @@ const setup: Plugin.Setup<typeof Terminal> = (ctx) => {
   })
 
   ctx.add(
-    Command,
-    (): Command => ({
+    BuiltinCommand,
+    (): BuiltinCommand => ({
       ...terminalToggleCommand,
+      canStartSession: model.available,
       title: ctx.t("command.toggle"),
       group: ctx.t("command.category.view"),
       section: "terminal",
@@ -113,9 +113,10 @@ const setup: Plugin.Setup<typeof Terminal> = (ctx) => {
   )
 
   ctx.add(
-    Command,
-    (): Command => ({
+    BuiltinCommand,
+    (): BuiltinCommand => ({
       id: "new",
+      canStartSession: model.available,
       title: ctx.t("command.new"),
       description: ctx.t("command.new.description"),
       group: ctx.t("command.category"),

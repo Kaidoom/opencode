@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test"
-import { SERVER, holdRoute } from "../utils/app"
+import { NO_PROVIDER, SERVER, holdRoute } from "../utils/app"
 import { installSseTransport } from "../utils/sse-transport"
 import { terminalScreen, terminalText } from "../utils/terminal"
-import { openSession } from "../utils/workspace"
+import { mockWorkspace, openSession, openWorktreeDraft } from "../utils/workspace"
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -11,6 +11,48 @@ test.beforeEach(async ({ context }) => {
 })
 
 const SESSION = "ses_terminals"
+
+test("a draft opens a focused terminal in the selected project without sending its prompt", async ({ page }) => {
+  const prompts: string[] = []
+
+  const { directory, persistentPty } = await mockWorkspace(page, {
+    name: "TerminalDraft",
+    sessions: [],
+    persistentPty: {},
+    onPrompt: (prompt) => prompts.push(prompt.sessionID),
+  })
+
+  await page.goto(`/e2e/utils/windows-menu.html?${new URLSearchParams({ server: SERVER, os: "linux" })}`)
+  await page.getByRole("complementary", { name: "Projects" }).getByRole("button", { name: "New session", exact: true }).click()
+  const editor = page.getByRole("textbox", { name: "Prompt", exact: true })
+  await editor.fill("Keep this unsent")
+  await page.getByRole("button", { name: "OpenCode menu", exact: true }).click()
+  await page.getByRole("menuitem", { name: "View", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: /^Toggle Sidebar/ })).toBeEnabled()
+  await page.getByRole("menuitem", { name: /^Toggle Terminal/ }).click()
+
+  await expect(side(page).getByRole("tab", { name: "Terminal 1", exact: true })).toHaveAttribute("aria-selected", "true")
+  expect(persistentPty.created.map((pty) => pty.cwd)).toEqual([directory])
+  await expect(terminalScreen(page, persistentPty.created[0]!.id).locator("textarea")).toBeFocused()
+  await expect(editor).toHaveText("Keep this unsent")
+  expect(prompts).toEqual([])
+  await page.keyboard.press("Control+Backquote")
+  await expect(side(page)).toBeHidden()
+})
+
+test("a new terminal waits for the chosen worktree even without a model or a prompt", async ({ page }) => {
+  const draft = await openWorktreeDraft(page, { name: "Setup", provider: NO_PROVIDER, persistentPty: {} })
+  const directory = "C:/OpenCode/setup-worktree"
+
+  await draft.editor.press("Control+Alt+T")
+  await expect.poll(() => draft.calls).toEqual(["worktree"])
+  expect(draft.persistentPty.created).toEqual([])
+  draft.worktree.resolve({ status: 200, json: { directory } })
+
+  await expect.poll(() => draft.persistentPty.created.map((pty) => pty.cwd)).toEqual([directory])
+  await expect(terminalScreen(page, draft.persistentPty.created[0]!.id).locator("textarea")).toBeFocused()
+  expect(draft.calls).toEqual(["worktree", "session"])
+})
 
 test("restores a terminal from the server's snapshot after a reload", async ({ page }) => {
   const output = "first-line\r\n"

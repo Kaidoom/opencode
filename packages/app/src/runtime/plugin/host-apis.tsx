@@ -536,6 +536,8 @@ export function createPluginAttachment(apis: HostApis) {
   // one screen is mounted at a time.
   const [screen, setScreen] = createSignal<SessionScreen>()
   const [routedView, setRoutedView] = createSignal<Accessor<MountedSession>>()
+  const [draft, setDraft] = createSignal<{ server: ServerRef; ready: Accessor<boolean>; start: () => Promise<string | undefined> }>()
+  const [draftCommand, setDraftCommand] = createSignal<{ key: string; id: string }>()
   const refs = new Map<string, SessionRef>()
 
   const connection = (id: string) => global.servers.list().find((item) => ServerConnection.key(item) === id)
@@ -1128,6 +1130,13 @@ export function createPluginAttachment(apis: HostApis) {
     return true
   }
 
+  // Session creation can finish before its screen mounts. A different route cancels the command.
+  createEffect(() => {
+    const action = draftCommand()
+
+    if (action && routed() !== action.key) setDraftCommand(undefined)
+  })
+
   // Follows the user's settings for the app's own notifications: Agent, or Errors for `error`. The coordinator shows a
   // keyed notification once across windows, and only while none of them has focus.
   const notify = async (plugin: string, options: NotifyOptions): Promise<NotifyResult> => {
@@ -1249,6 +1258,34 @@ export function createPluginAttachment(apis: HostApis) {
     attach: () => apis.attach(mounted),
     /** The routed `MountedSession`. */
     current,
+    draft,
+    runDraftCommand() {
+      const action = draftCommand()
+
+      if (!action || current()?.key !== action.key) return false
+      setDraftCommand(undefined)
+
+      return run(action.id)
+    },
+    async startForCommand(id: string) {
+      const value = draft()
+
+      if (!value?.ready()) return
+      const session = await value.start()
+
+      if (session) setDraftCommand({ key: `${value.server.id}\n${session}`, id })
+    },
+    mountDraft(id: string, ready: Accessor<boolean>, start: () => Promise<string | undefined>) {
+      const target = server(id)
+
+      if (!target) return
+      const value = { server: target, ready, start }
+      setDraft(value)
+
+      return () => {
+        if (draft() === value) setDraft(undefined)
+      }
+    },
     /**
      * What a send to a session waits for before its request goes out: the `BuiltinPromptGate` of every plugin that
      * ships with the app, which prepares the session for its next step. A session no open tab owns has no gate.

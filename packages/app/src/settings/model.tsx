@@ -1,5 +1,5 @@
 import { produce, reconcile, unwrap } from "solid-js/store"
-import { createEffect, createMemo } from "solid-js"
+import { createEffect, createMemo, createSignal } from "solid-js"
 import { createMediaQuery } from "@solid-primitives/media"
 import { Effect, Option, Predicate, Schema, SchemaGetter } from "effect"
 import { createSimpleContext } from "@opencode/ui/context"
@@ -486,6 +486,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       : ["list", "customize"]
 
     const newNavigation = createMemo(() => navigationAvailable && navigation().enabled)
+    const [temporarySidebar, setTemporarySidebar] = createSignal(false)
 
     // While New navigation is on, Tab groups, Organize vertical sidebar and the Inbox layout read as off, here and in
     // `tabGroups` and `tabLayout`, so their readers need no check. Their stored values stay for when it turns off.
@@ -668,6 +669,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
         // The List layout always uses the sidebar, and the prototype has no Inbox, so both read as side tabs.
         tabLayout: createMemo((): TabLayout => {
+          if (temporarySidebar()) return "vertical"
           const stored = store.appearance?.tabLayout ?? defaultSettings.appearance.tabLayout
           const prototype = sidebarOrganize() === "consolidated"
 
@@ -683,6 +685,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         /** Where tabs go when the prototype's Tabs layout is chosen, whatever the List layout forces meanwhile. */
         tabPosition: createMemo(() => (store.appearance?.tabLayout === "horizontal" ? "horizontal" : "vertical")),
         setTabLayout(value: TabLayout) {
+          setTemporarySidebar(false)
           setStore("appearance", "tabLayout", value)
         },
         /** The navigation prototype (Experimental → Consolidated): pinned sessions and groups, and Tabs or List. */
@@ -703,8 +706,15 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         setTabGrouping(value: "none" | "project" | "server") {
           setStore("appearance", "tabGrouping", value)
         },
-        sidebarOpen: withFallback(() => store.appearance?.sidebarOpen, true),
+        sidebarOpen: () => temporarySidebar() || (store.appearance?.sidebarOpen ?? true),
+        showTemporarySidebar: () => setTemporarySidebar(true),
         setSidebarOpen(value: boolean) {
+          if (temporarySidebar()) {
+            setTemporarySidebar(value)
+
+            return
+          }
+
           setStore("appearance", "sidebarOpen", value)
         },
         reduceMotion,

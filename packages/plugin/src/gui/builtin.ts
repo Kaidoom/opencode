@@ -4,7 +4,7 @@
 import type { Schema } from "effect"
 import type { Context } from "./context.js"
 import { Registry, type Catalog, type Cleanup, type Contract, type Messages, type Persisted, type StoreDeclaration, type StoreFrom } from "./core.js"
-import type { Desktop, Layout, Locale, OpenOptions, SessionRef, StorageScope, StoreOptions } from "./host-apis.js"
+import type { Desktop, Layout, Locale, OpenOptions, ServerRef, SessionRef, StorageScope, StoreOptions } from "./host-apis.js"
 import type { MainContext } from "./main.js"
 import type { Command, IconName, Panel, PanelTab, SlotMap } from "./registries.js"
 import { type JSX } from "solid-js"
@@ -82,6 +82,12 @@ export const BuiltinPromptGate = Registry.define<BuiltinPromptGate>("prompt-gate
 
 /** A `Command` with the fields only built-ins set. */
 export interface BuiltinCommand extends Command {
+  /**
+   * Opts into starting a draft's session without sending the prompt. The command runs only if that session is still active.
+   * @param server - The selected project's server.
+   * @returns Whether this command is available on the draft. Defaults to false.
+   */
+  readonly canStartSession?: (server: ServerRef) => boolean
   /**
    * Published command id whose shortcut this command shares, e.g. `tab.close` for a command that closes a tab inside
    * its `scope`. The command takes that command's custom shortcut, or `bind` while it has none, and Settings >

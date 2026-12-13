@@ -4,11 +4,29 @@ import { useCommand, type CommandSource } from "@/shell/commands/command"
 import { useSettings } from "@/settings/model"
 import { migrateKeybinds } from "@/settings/keybinds/migration"
 import { usePluginHost, type Item } from "./host"
+import { usePluginAttachment } from "./attachment"
 
 /** Publishes plugin commands as `${plugin}.${id}` in the host command registry. */
 export function PluginCommands() {
   const host = usePluginHost()
   const command = useCommand()
+  const attachment = usePluginAttachment()
+
+  const binding = (item: Item<BuiltinCommand>) => {
+    const draft = item.value.canStartSession && attachment.draft()
+
+    if (!draft || !item.value.canStartSession)
+      return {
+        disabled: item.value.enabled === false,
+        onSelect: (_source?: CommandSource, input?: string) => item.value.run(input),
+      }
+
+    return {
+      disabled: !draft.ready() || !item.value.canStartSession(draft.server),
+      onSelect: () => attachment.startForCommand(`${item.plugin}.${item.value.id}`),
+    }
+  }
+
   migrateKeybinds(useSettings())
   // Plugins activate in whatever order their entries load; list them in definition order, then registration order.
   const rank = createMemo(() => new Map(host.definitions().map((definition, index) => [definition.id, index])))
@@ -31,11 +49,10 @@ export function PluginCommands() {
         slashAfter: item.value.slash?.after,
         suggested: item.value.suggested,
         featured: item.value.featured,
-        disabled: item.value.enabled === false,
+        ...binding(item),
         hidden: item.value.hidden,
         editable: item.value.editable,
         when: item.value.scope ? scopedTo(item.value.scope) : undefined,
-        onSelect: (_source?: CommandSource, input?: string) => item.value.run(input),
       })),
   )
 

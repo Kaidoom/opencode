@@ -40,6 +40,7 @@ export type ComposerFocusState =
 
 export type ComposerFocusEvent =
   | { readonly type: "target.changed"; readonly target: string }
+  | { readonly type: "command.claimed"; readonly target: string }
   | { readonly type: "preparing.mounted"; readonly target: string; readonly cursor: number }
   | { readonly type: "preparing.frame"; readonly attempt: number; readonly outcome: "focused" | "blocked" }
   | { readonly type: "preparing.focused"; readonly target: string }
@@ -95,6 +96,8 @@ export function transitionComposerFocus(state: ComposerFocusState, event: Compos
   if (event.target !== state.target) return unchanged(state)
   const target = event.target
   const attempt = state.attempt + 1
+
+  if (event.type === "command.claimed") return changed({ status: "declined", target, attempt }, cleanup(state))
 
   if (event.type === "preparing.mounted") {
     return changed({ status: "preparing", target, attempt, focus: "claiming" }, [

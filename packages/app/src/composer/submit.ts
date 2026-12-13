@@ -687,7 +687,7 @@ function handoffMessage(
   }
 }
 
-function currentSelection(input: ComposerSubmitInput): ComposerSelection | undefined {
+export function currentSelection(input: Pick<ComposerSubmitInput, "adapter">): ComposerSelection | undefined {
   const controls = input.adapter.controls()
   const model = controls.model.selection.current()
   const agent = controls.agents.current

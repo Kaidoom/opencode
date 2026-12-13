@@ -17,7 +17,7 @@ import {
 import { openFileLauncher, reviewTabs } from "../utils/side-panel"
 import { mockServers } from "../utils/mock-server"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
-import { fileNode, mockWorkspace, openSession } from "../utils/workspace"
+import { fileNode, mockWorkspace, openDraft, openSession } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
 import { openWithDirection } from "../utils/direction"
 
@@ -1236,6 +1236,22 @@ test.describe("vertical tabs on a touch desktop", () => {
       )
       .toBe(true)
   })
+})
+
+test("a draft with top tabs can show the sidebar and return to top tabs", async ({ page }) => {
+  const { editor } = await openDraft(page, {
+    name: "SidebarDraft",
+    seed: { settings: { appearance: { tabLayout: "horizontal" } } },
+  })
+
+  await editor.fill("Keep this draft")
+  await editor.press("ControlOrMeta+Shift+b")
+  const sidebar = page.locator('[data-slot="vertical-tabs-sidebar"]')
+  await expect(sidebar).toHaveAttribute("data-state", "open")
+  await sidebar.getByRole("button", { name: "Toggle sidebar", exact: true }).click()
+  await expect(sidebar).toHaveCount(0)
+  await expect(page.locator('[data-slot="titlebar-tabs"]')).toBeVisible()
+  await expect(editor).toHaveText("Keep this draft")
 })
 
 for (const [screen, href] of [["session", sessionHref(a.id)]] as const) {

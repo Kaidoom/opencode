@@ -16,6 +16,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useNotification } from "@/shell/notifications/notification"
 import { ComposerPersistenceProvider } from "@/composer/persistence"
 import { useData, useServer } from "@/runtime/server/current"
+import { usePluginAttachment } from "@/runtime/plugin/attachment"
 import { ServerConnection } from "@/runtime/server/registry"
 import { useSettingsCommand } from "@/settings/command"
 import { useSettings } from "@/settings/model"
@@ -32,7 +33,7 @@ import { sessionDocumentTitle, sessionModelDirectory, sessionRouteView, viewedSe
 import { createSessionResolution } from "./session-resolution"
 import { SessionScreenView } from "./screen"
 import { PreparingComposer } from "./preparing-composer"
-import { ComposerFocusProvider } from "./composer/focus"
+import { ComposerFocusProvider, useComposerFocus } from "./composer/focus"
 import { INITIAL_SESSION_VIEWED_STATE, transitionSessionViewed, type SessionViewedState } from "./viewed-machine"
 
 export function TargetSessionRouteContent() {
@@ -143,6 +144,15 @@ export function TargetSessionRouteContent() {
 
 function PreparingSession(props: { sessionID: string; pending: PendingSession }) {
   const language = useLanguage()
+  const { message, selection } = props.pending
+
+  if (!message || !selection)
+    return (
+      <SessionStatePanel>
+        <TextShimmer text={language.t(props.pending.view().status)} active />
+      </SessionStatePanel>
+    )
+
   const providers = useProviders(() => props.pending.draft.directory)
   const settings = useSettings()
 
@@ -163,14 +173,14 @@ function PreparingSession(props: { sessionID: string; pending: PendingSession })
           <div class="mx-auto w-full min-w-0 px-4 pb-5 md:max-w-session md:px-6">
             <SessionUserMessage
               sessionID={props.sessionID}
-              message={props.pending.message}
+              message={message}
               fold={settings.general.foldUserMessages()}
-              comments={readPromptPresentation(props.pending.message.metadata)?.comments}
-              historicalAgent={props.pending.selection.agent}
+              comments={readPromptPresentation(message.metadata)?.comments}
+              historicalAgent={selection.agent}
               historicalModel={{
-                id: props.pending.selection.model.modelID,
-                providerID: props.pending.selection.model.providerID,
-                variant: props.pending.selection.variant,
+                id: selection.model.modelID,
+                providerID: selection.model.providerID,
+                variant: selection.variant,
               }}
             />
             <div
@@ -245,6 +255,13 @@ function TargetSessionPage() {
 
 function SessionPage() {
   const session = useSessionModel()
+  const attachment = usePluginAttachment()
+  const params = useParams<{ id: string }>()
+  const focus = useComposerFocus(params.id)
+
+  createEffect(() => {
+    if (attachment.runDraftCommand()) focus.dispatch({ type: "command.claimed", target: params.id })
+  })
 
   return <SessionScreenView session={session} />
 }

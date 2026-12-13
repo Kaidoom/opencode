@@ -3,7 +3,9 @@ import { useNewSessionLocationDialog } from "@/new-session/location/dialog"
 import { useTabs, type DraftTab } from "@/shell/tabs/tabs"
 import { useLayout } from "@/shell/state/layout"
 import { useSearchParams } from "@solidjs/router"
-import { createEffect, createMemo, createResource, on, untrack } from "solid-js"
+import { createEffect, createMemo, createResource, on, onCleanup, onMount, untrack } from "solid-js"
+import { usePluginAttachment } from "@/runtime/plugin/attachment"
+import { useServer } from "@/runtime/server/current"
 import { createComposerModel } from "@/composer/model"
 import { useComposerCommands } from "@/composer/commands"
 import { createNewSessionComposerAdapter, createNewSessionStartStore } from "./composer-adapter"
@@ -56,6 +58,14 @@ export default function NewSessionPage(props: { draftId: string }) {
 
   const project = createPromptProjectController({ controls: composer.project })
   const location = useNewSessionLocationDialog({ project, workspace, onDone: model.restoreFocus })
+  const attachment = usePluginAttachment()
+  const server = useServer()
+
+  onMount(() => {
+    const dispose = attachment.mountDraft(server.key, () => composer.ready() && !!project.selected(), composer.startEmpty)
+
+    if (dispose) onCleanup(dispose)
+  })
 
   useNewSessionCommands({
     restoreFocus: model.restoreFocus,
