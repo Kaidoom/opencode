@@ -835,6 +835,7 @@ export default setup
 ```ts
 /** Built-in plugins with their main entries, by id. Lists every built-in so their ids stay reserved. */
 export const builtins = compose({
+  inference: { ...inference, mainEntry: () => import("./inference/main") },
   context,
   btw,
   debug: { ...debug, mainEntry: () => import("./debug/main") },
@@ -861,6 +862,7 @@ The window list adds each window entry, loaded with the app:
 ```ts
 /** Built-in plugins with their window entries, by id. The only place host builds name built-ins. */
 export const builtins = compose({
+  inference: { ...inference, windowEntry: eager(inferenceRenderer) },
   context: { ...context, windowEntry: eager(contextRenderer) },
   btw: { ...btw, windowEntry: eager(btwRenderer) },
   debug: { ...debug, windowEntry: eager(debugRenderer) },

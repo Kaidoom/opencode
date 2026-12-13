@@ -1,6 +1,6 @@
 import type { SessionMessageInfo } from "@opencode/client/promise"
 import { expect, test, type Page } from "@playwright/test"
-import { REMOTE_SERVER, seed, sessionHref } from "../utils/app"
+import { REMOTE_SERVER, SERVER, seed, sessionHref } from "../utils/app"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { reviewTabs } from "../utils/side-panel"
 import {
@@ -18,6 +18,61 @@ import { expectSessionTitle } from "../utils/waits"
 import { mockRemoteServer, mockWorkspace, openSession } from "../utils/workspace"
 
 const tabs = (page: Page) => page.locator('[data-slot="titlebar-tabs"] a')
+
+test("local inference shows server readings before the session context control", async ({ page }) => {
+  const id = "ses_inference"
+  const providerID = "opencode"
+  const now = Date.now()
+
+  const workspace = await mockWorkspace(page, {
+    name: "Inference",
+    seed: { theme: { id: "oc-2", scheme: "dark" } },
+    sessions: [
+      { id, title: "Local model", model: { providerID, id: "test" }, time: { created: now, updated: now, busy: now } },
+    ],
+    sessionStatus: { [id]: { type: "running" } },
+    configEntries: [
+      { type: "document", info: { providers: { [providerID]: { settings: { baseURL: SERVER + "/v1" } } } } },
+    ],
+  })
+
+  const params = new URLSearchParams({ server: SERVER, os: "linux", path: sessionHref(id, "sidecar") })
+  await page.goto(`/e2e/utils/windows-menu.html?${params}`)
+  const meter = page.getByRole("button", { name: "Inference settings" })
+  const context = page.getByRole("button", { name: "Toggle session context" })
+  await expect(meter).toContainText("Server · Generating")
+  await expect(meter).toContainText("134.6 tok/s")
+  await expect(meter).toContainText("1,024 tokens")
+  await expect(context).toBeVisible()
+  await expect
+    .poll(async () => {
+      const [left, right] = await Promise.all([meter.boundingBox(), context.boundingBox()])
+
+      return left && right && left.x + left.width <= right.x
+    })
+    .toBe(true)
+  await meter.hover()
+  await expect(page.getByRole("tooltip")).toContainText("Basalt")
+  await workspace.push([
+    {
+      id: "evt_inference_done",
+      type: "session.execution.succeeded",
+      created: now + 8200,
+      durable: { aggregateID: id, seq: 1, version: 1 },
+      data: { sessionID: id },
+    },
+  ])
+  await expect(meter).toContainText("Complete")
+  await expect(meter).toContainText("8.2s")
+  await expect(meter).not.toContainText("1,024 tokens")
+  await meter.click()
+  const enabled = page.getByRole("switch", { name: "Enable inference telemetry" })
+
+  await expect(enabled).toBeChecked()
+  await enabled.press("Space")
+  await expect(enabled).not.toBeChecked()
+  await expect(meter).not.toBeAttached()
+})
 
 for (const direction of ["ltr", "rtl"] as const) {
   test(`session header groups controls and exposes session details in ${direction}`, async ({ page }) => {

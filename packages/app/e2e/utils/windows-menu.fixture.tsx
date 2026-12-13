@@ -35,11 +35,20 @@ export function mount(input: {
       throw new Error("Unexpected fixture action")
     }
 
-    // No main-process plugins run in this fixture.
+    // Desktop calls without fixture responses fail immediately.
     const bridge: Bridge = {
       packaged: false,
-      call: unused,
-      subscribe: async () => ({ available: false }),
+      async call({ ipc, method }) {
+        if (ipc !== "inference" || method !== "sample") return unused()
+
+        return {
+          status: "online",
+          backend: "Basalt",
+          delay: 500,
+          slots: [{ id: 0, phase: "decoding", model: "test", generated: 1024, rate: 134.6, used: 4096, capacity: 8192 }],
+        }
+      },
+      subscribe: async (ipc) => ({ available: ipc === "inference" }),
       on: () => () => undefined,
       embed: () => undefined,
       capture: async () => undefined,

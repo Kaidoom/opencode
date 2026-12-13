@@ -1,5 +1,6 @@
 import { compose } from "@opencode/plugin/gui/host"
 import context from "./context"
+import inference from "./inference"
 import btw from "./btw"
 import debug from "./debug"
 import terminal from "./terminal"
@@ -18,6 +19,7 @@ import mcpApp from "./mcp-app"
 
 /** Built-in plugins with their main entries, by id. Lists every built-in so their ids stay reserved. */
 export const builtins = compose({
+  inference: { ...inference, mainEntry: () => import("./inference/main") },
   context,
   btw,
   debug: { ...debug, mainEntry: () => import("./debug/main") },

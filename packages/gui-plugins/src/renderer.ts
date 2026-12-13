@@ -1,6 +1,8 @@
 import { compose, type Entry } from "@opencode/plugin/gui/host"
 import context from "./context"
 import contextRenderer from "./context/renderer"
+import inference from "./inference"
+import inferenceRenderer from "./inference/renderer"
 import btw from "./btw"
 import btwRenderer from "./btw/renderer"
 import debug from "./debug"
@@ -39,6 +41,7 @@ const eager = (setup: Awaited<ReturnType<NonNullable<Entry["windowEntry"]>>>["de
 
 /** Built-in plugins with their window entries, by id. The only place host builds name built-ins. */
 export const builtins = compose({
+  inference: { ...inference, windowEntry: eager(inferenceRenderer) },
   context: { ...context, windowEntry: eager(contextRenderer) },
   btw: { ...btw, windowEntry: eager(btwRenderer) },
   debug: { ...debug, windowEntry: eager(debugRenderer) },
