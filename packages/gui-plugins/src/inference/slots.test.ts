@@ -108,6 +108,25 @@ test("llama.cpp rates use monotonic counter deltas across both next_token layout
   expect(JSON.stringify([next.slots, [...next.counters]])).not.toContain("private-")
 })
 
+test("a llama.cpp prompt batch reported with the first decoded tokens uses the whole observed prefill window", () => {
+  const read = (at: number, n_decoded: number, previous?: ReturnType<typeof sample>) =>
+    sample(
+      JSON.stringify([{ ...llama, n_prompt_tokens_processed: n_decoded ? 227 : 0, next_token: [{ n_decoded }] }]),
+      at,
+      previous,
+    )
+
+  const initial = read(0, 0)
+  const pending = read(1500, 0, initial)
+  const first = read(1992, 3, pending)
+  const later = read(2500, 9, first)
+
+  expect(pending.slots[0].promptRate).toBeUndefined()
+  expect(first.slots[0].promptRate).toBeCloseTo(113.96, 2)
+  expect(later.slots[0].promptRate).toBe(first.slots[0].promptRate)
+  expect(first.slots[0].rate).toBeUndefined()
+})
+
 test("a task change, model change, restart, backend switch or counter reset breaks the baseline", () => {
   const before = sample(JSON.stringify([{ ...llama, next_token: { n_decoded: 15 } }]), 0)
   const current = { ...llama, next_token: { n_decoded: 25 } }

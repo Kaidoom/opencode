@@ -41,6 +41,7 @@ type Counter = {
   model?: string
   at: number
   first?: { generated: number; at: number }
+  prefill?: { processed: number; at: number }
 }
 
 export type Sample = Omit<Reading, "delay"> & { counters: Map<number, Counter> }
@@ -85,12 +86,13 @@ function decoded(item: Row, backend: Sample["backend"]) {
 
 function llama(item: Row, generated: number | undefined, previous: Counter | undefined, at: number): Slot {
   const processed = item.n_prompt_tokens_processed ?? undefined
-  const seconds = previous && (at - previous.at) / 1000
+  const first = previous?.prefill
 
-  const speed = (value?: number, last?: number) =>
-    seconds && seconds > 0 && value !== undefined && last !== undefined && value >= last
-      ? (value - last) / seconds
-      : undefined
+  // A whole prompt batch can land with the first decoded token. Include that last update, then freeze the rate.
+  const promptRate =
+    first && processed !== undefined && processed > (previous?.processed ?? 0)
+      ? (1000 * (processed - first.processed)) / (at - first.at)
+      : previous?.promptRate
 
   // n_prompt_tokens grows during decode. It is the slot's current token buffer, not the original input length.
   return {
@@ -98,12 +100,12 @@ function llama(item: Row, generated: number | undefined, previous: Counter | und
     phase: generated ? "decoding" : "prefill",
     model: item.model ?? undefined,
     generated,
-    rate: generated && previous?.generated ? speed(generated, previous.generated) : undefined,
+    rate: generated && previous?.generated ? (1000 * (generated - previous.generated)) / (at - previous.at) : undefined,
     used: item.n_prompt_tokens ?? undefined,
     capacity: item.n_ctx ?? undefined,
     processed,
     cached: item.n_prompt_tokens_cache ?? undefined,
-    promptRate: generated ? previous?.promptRate : speed(processed, previous?.processed),
+    promptRate,
   }
 }
 
@@ -146,9 +148,13 @@ export function sample(text: string, at: number, previous?: Sample): Sample {
     const slot = backend === "Basalt" ? basalt(item, generated) : llama(item, generated, prior, at)
     const first = slot.phase === "decoding" && generated ? (prior?.first ?? { generated, at }) : undefined
 
+    const prefill =
+      slot.phase === "prefill" && processed !== undefined ? (prior?.prefill ?? { processed, at }) : undefined
+
     counters.set(item.id, {
       task,
       first,
+      prefill,
       generated: slot.generated,
       processed: slot.processed,
       promptRate: slot.promptRate,
