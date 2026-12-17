@@ -9,6 +9,7 @@
 //! with the prompt restored in the composer.
 
 mod machine;
+mod terminal;
 #[cfg(all(not(target_arch = "wasm32"), feature = "stories"))]
 mod stories;
 
@@ -172,7 +173,7 @@ impl App {
         let now = *self.clock;
         // Register in `queue.starts` before `open_with` so its pending-start guard skips
         // server reads while the worktree or MCP setup is still running.
-        let effects = self.queue.starts.step(id, Event::Begin { server, place, draft, held, toggling, now });
+        let effects = self.queue.starts.step(id, Event::Begin { server, place, draft, held: Some(held), toggling, now });
         self.open_with(id, crate::session::meta::open::OpenCommit::KeepMotion, tx);
         self.pages.mark_exhausted(id);
         self.start_effects(id, effects, tx);
@@ -473,7 +474,8 @@ impl App {
                         })
                     });
                 }
-                Effect::Create { directory, held } => {
+                Effect::Create { directory, held: None } => self.create_terminal_session(id, directory),
+                Effect::Create { directory, held: Some(held) } => {
                     self.set_start_directory(id, &directory);
                     // Its row goes from Preparing to Waiting, on to the folder the session runs in.
                     self.release_prepared(&held.id, Some(directory));
@@ -614,6 +616,9 @@ impl App {
         crate::pickers::saved::save(self, &draft);
         self.demote_session(&active_srv, session, &draft, &directory);
         self.forget_history(|_, id| id == session);
+        if held.is_none() {
+            self.restore_terminal_draft(session, &draft);
+        }
         let follow_up = crate::restore::draft_key(&Route::here(session.to_owned())).and_then(|key| {
             let captured = Some(self.capture_draft(&key)).filter(|d| !d.is_empty());
             self.kernel.slots.get_mut(&crate::restore::RESTORE).clear_draft_memory(&key);

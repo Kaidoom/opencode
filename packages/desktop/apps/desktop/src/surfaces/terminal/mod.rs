@@ -78,10 +78,17 @@ pub(crate) fn invalidate_terminal_shell(s: &App, base: Option<&str>) {
 impl TerminalSurfaceHost for App {
     crate::kernel::impl_app_slot_methods!(TERMINAL => get: terminal, untracked: terminal_untracked, mut: terminal_mut -> TerminalPane);
     crate::kernel::delegate_app_host_methods!(
-        session_directory, draft_directory, is_story_stage, live_server_ref,
+        draft_directory, is_story_stage, live_server_ref,
         is_composer_focused, narrow_width, knobs, read_write_json,
         is_side_focused, close_side_tab,
     );
+    fn session_directory(&self, sid: &str) -> Option<&str> {
+        // A pending worktree still shows the parent directory. Defer through poll_asked.
+        if rune::Tracked::untracked(&self.queue.starts).has(sid) {
+            return None;
+        }
+        self.session_untracked(sid).map(|s| s.directory.as_str())
+    }
     crate::kernel::forward_app_methods! {
         fn side_tab_visible(&self, key: &str) -> bool;
         fn hide_side_tab(&mut self, key: &str, tx: &mut Tx);
@@ -422,7 +429,6 @@ impl App {
         pub fn insert_stream_terminal(&mut self, ws_key: &str, id: &str, title: &str, title_number: usize, config: TerminalConfig, restore: Option<RestoreState>, initial_bytes: &[u8]) -> Option<String>;
         pub fn poll_terminal(&mut self, tx: &mut Tx) -> bool;
         pub(crate) fn terminal_focus(&self) -> Option<(String, String)>;
-        pub(crate) fn toggle_terminal(&mut self, tx: &mut Tx);
         pub fn apply_pty_event(&mut self, ty: &str, data: &Value) -> bool;
         pub fn load_persisted_terminals(&mut self, server_base: &str);
         pub fn queue_terminal_save(&mut self);
@@ -439,8 +445,16 @@ impl App {
         new_terminal_in(self, ws_key, calls::After::Nothing)
     }
 
+    pub(crate) fn toggle_terminal(&mut self, tx: &mut Tx) {
+        if self.ensure_terminal_session(tx) {
+            side_ops::toggle_terminal(self, tx);
+        }
+    }
+
     pub(crate) fn create_terminal_tab(&mut self, pane: Option<SessionPane>, tx: &mut Tx) {
-        create_terminal_tab(self, pane.map(from_session_pane), tx);
+        if self.ensure_terminal_session(tx) {
+            create_terminal_tab(self, pane.map(from_session_pane), tx);
+        }
     }
 
     pub(crate) fn first_terminal(&mut self, tx: &mut Tx) {

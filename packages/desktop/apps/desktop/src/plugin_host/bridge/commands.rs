@@ -132,6 +132,10 @@ pub use super::command_flags::section;
 
 /// Whether a command is offered now.
 pub fn offered(app: &App, c: &Cmd) -> bool {
+    // The bundled terminal commands can promote a project draft without sending a prompt.
+    if matches!(c.id, "terminal.toggle" | "terminal.new") {
+        return c.enabled && app.can_open_terminal();
+    }
     c.enabled && (!c.needs_session || app.active_session_id().is_some())
 }
 

@@ -345,11 +345,9 @@ fn close_tab_blocked_by_modal(s: &App) -> bool {
     false
 }
 
-/// Toggle Terminal needs a session, as Desktop's `terminal.toggle` command does, and Toggle
-/// Sidebar a sidebar, which top tabs don't have.
 fn enabled(s: &App, act: Act) -> bool {
     match act {
-        Act::ToggleTerminal => s.active_session_id().is_some(),
+        Act::ToggleTerminal => s.can_open_terminal(),
         Act::ToggleSidebar => s.can_toggle_sidebar(),
         Act::CloseTab => !close_tab_blocked_by_modal(s),
         // Off where no updater runs, as the app menu's item is (`main.ts:123`).
