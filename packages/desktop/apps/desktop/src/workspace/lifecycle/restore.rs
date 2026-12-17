@@ -365,7 +365,7 @@ impl RestoreHost for App {
 
     fn last_project(&self) -> Option<(&ServerKey, &str)> { self.kernel.slots.get(&crate::projects::HOME_STATE).last_project.as_ref().map(|(s, d)| (s, d.as_str())) }
     fn set_last_project(&mut self, project: Option<(ServerKey, String)>) { self.kernel.slots.get_mut(&crate::projects::HOME_STATE).last_project = project; }
-    fn sidebar_open(&self) -> bool { *self.sidebar_open }
+    fn sidebar_open(&self) -> bool { self.layout.previous_dock.unwrap_or(*self.sidebar_open) }
     fn set_sidebar_open(&mut self, open: bool) { *self.sidebar_open = open; }
     fn sidebar_width(&self) -> f32 { *self.sidebar_w }
     fn set_sidebar_width(&mut self, width: f32) { *self.sidebar_w = width; }

@@ -245,10 +245,23 @@ impl App {
         self.tab_at(key).map(|i| &self.tabs[i])
     }
 
-    /// ⇧⌘B and the sidebar toggle. Top tabs have no sidebar, so it does nothing there.
+    pub(crate) fn can_toggle_sidebar(&self) -> bool {
+        !self.narrow()
+    }
+
     pub(crate) fn toggle_sidebar(&mut self, tx: &mut Tx) -> bool {
-        if !self.shows_sidebar() {
+        if !self.can_toggle_sidebar() {
             return false;
+        }
+        if self.layout.previous_dock.is_some() {
+            self.sync_tab_layout(tx);
+            return true;
+        }
+        if !self.tab_layout().has_sidebar() {
+            self.layout.previous_dock = Some(*self.sidebar_open);
+            *self.sidebar_open = true;
+            self.switch_tab_layout(crate::layout_state::TabLayout::Vertical, tx);
+            return true;
         }
         crate::view::sidebar::toggle_dock(self, tx);
         *self.sidebar_open = !*self.sidebar_open;

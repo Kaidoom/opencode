@@ -241,6 +241,8 @@ impl SidebarPeekState {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shell {
     pub motion: LayoutMotionState,
+    /// Dock preference to restore after temporarily showing side tabs over top tabs.
+    pub previous_dock: Option<bool>,
     /// The narrow window's layout, views and drawers (`narrow`).
     pub narrow: crate::narrow::Narrow,
 }
@@ -289,7 +291,13 @@ impl App {
     /// It ends a tab drag, a rename and the peek first, so nothing is mid-gesture while the tabs fly.
     pub fn sync_tab_layout(&mut self, tx: &mut Tx) {
         crate::model_prefs::ensure_layout_stores(self);
-        let layout = self.settings.effective_tab_layout();
+        if let Some(open) = self.layout.previous_dock.take() {
+            *self.sidebar_open = open;
+        }
+        self.switch_tab_layout(self.settings.effective_tab_layout(), tx);
+    }
+
+    pub(crate) fn switch_tab_layout(&mut self, layout: TabLayout, tx: &mut Tx) {
         if !self.layout.motion.switch(layout, *self.clock) {
             return;
         }
