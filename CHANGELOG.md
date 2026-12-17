@@ -177,6 +177,7 @@ Standard CLI builds (npm, Homebrew, AUR, the install script, and Desktop) still 
 
 - Translate `Session.NotFoundError` to the public error matching `isSessionNotFoundError` for Promise plugins, and forward `context.signal` to Promise tools. ([#70874](https://github.com/anomalyco/opencode/pull/70874))
 
+
 ## v2.5.1 — 2026-12-09
 
 ### Highlights
