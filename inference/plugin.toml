@@ -1,0 +1,12 @@
+id = "inference"
+name = "Inference"
+description = "Local llama.cpp and Basalt telemetry in the session header"
+version = "1.0.0"
+contract = "1.21"
+entry = "init.js"
+app = "app.js"
+capabilities = ["network"]
+
+[[stores]]
+name = "preferences"
+scope = "global"
