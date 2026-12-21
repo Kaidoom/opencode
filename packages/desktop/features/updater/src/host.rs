@@ -232,7 +232,8 @@ fn eval_host_gate(decision: Decision) -> HostGate {
     if config::env_autoupdate_disabled() {
         return HostGate::EnvDisabled;
     }
-    if config::is_nix_install() {
+    // The local RPM carries the +kaidev. build marker and is upgraded through DNF.
+    if crate::build_version().contains("+kaidev.") || config::is_nix_install() {
         return HostGate::PackageManaged;
     }
     HostGate::Policy(decision)
@@ -328,7 +329,7 @@ fn log_suppressed_once(gate: HostGate) {
         HostGate::Policy(Decision::ScratchRootSuppressed) => {
             "scratch root (RUNE_DIRS_ROOT); set OPENCODE_RUNE_ALLOW_HARNESS_UPDATES=1 or debug OPENCODE_RUNE_UPDATE_FEED to opt in"
         }
-        HostGate::PackageManaged => "package-managed install (Nix)",
+        HostGate::PackageManaged => "package-managed install",
         HostGate::EnvDisabled => "disabled via OPENCODE_DISABLE_AUTOUPDATE",
         HostGate::Policy(_) => return,
     };
