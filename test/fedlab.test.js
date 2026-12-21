@@ -421,3 +421,96 @@ test("turn history beyond 512 messages reaches the preceding idle and flags unav
     assert.equal(field(win, "Inference requests"), "544");
     assert.equal(field(win, "Compaction tokens"), "–");
 });
+
+const chatTotal = win => field(win, "Total generated tokens");
+const idle = at => ({ id: "idle-" + at, type: "idle", time: { created: at } });
+const answer = (at, output, reasoning = 0) => ({
+    id: "msg-" + at, type: "assistant", time: { created: at, completed: at + 1 },
+    tokens: { input: 500, cache: { read: 1000 }, output, reasoning },
+});
+const summary = (at, output) => ({ ...completed("auto", at), id: "summary-" + at, tokens: { output } });
+
+test("chat generation sums prior turns and summaries only, then follows live usage without double counting", async () => {
+    let latest = [idle(90), answer(80, 5), summary(70, 7), answer(60, 40, 3), idle(50), answer(40, 25)];
+    const win = header(url => {
+        if (url.includes("type=compaction")) return response([]);
+        if (url.includes("cursor=older")) return response([summary(30, 12), idle(20), answer(10, 8),
+            { ...summary(5, 500), status: "failed" }, { type: "user", tokens: { output: 300 } }]);
+        if (url.includes("/message")) return response(latest, "older");
+        return response({ time: { busy: 55, idle: 90 }, tokens: { output: 9999 } });
+    });
+    win.select(chat);
+    await flush();
+    const reads = () => win.paths.filter(p => p.includes("cursor=older")).length;
+    assert.equal(reads(), 0);
+    assert.equal(chatTotal(win), "–");
+    win.hover();
+    win.hover();
+    await flush();
+    assert.equal(chatTotal(win), "100");
+    assert.equal(inline(win), "55 tokens");
+    assert.equal(reads(), 1);
+    const emit = (type, data = {}) => win.event("session." + type, { sessionID: chat.id, ...data });
+    emit("execution.started", { created: 100 });
+    assert.equal(chatTotal(win), "100");
+    emit("step.started", { assistantMessageID: "msg-110", started: 110 });
+    win.sample(desktop, { id: 0, phase: "Generating", taskID: 11, generated: 8 });
+    assert.equal(chatTotal(win), "≈ 108");
+    emit("step.ended", { assistantMessageID: "msg-110", tokens: { output: 9, reasoning: 1 } });
+    emit("compaction.started");
+    emit("compaction.ended", { tokens: { output: 25 } });
+    assert.equal(chatTotal(win), "135");
+    latest = [idle(150), summary(130, 25), answer(110, 9, 1), ...latest];
+    emit("execution.succeeded", { created: 150 });
+    await flush();
+    assert.equal(inline(win), "35 tokens");
+    assert.equal(chatTotal(win), "135");
+    assert.equal(reads(), 1);
+    win.hide(["compaction"]);
+    assert.equal(chatTotal(win), "135");
+    win.hide(["chatTokens"]);
+    assert.equal(chatTotal(win), undefined);
+});
+
+test("older history retries after a failed page and a revert invalidates the subtotal", async () => {
+    let tries = 0;
+    const win = header(url => {
+        if (url.includes("type=compaction")) return response([]);
+        if (url.includes("cursor=first")) return response([answer(15, 25)], "second");
+        if (url.includes("cursor=second")) return ++tries === 1 ? { ok: false } : response([answer(10, tries)]);
+        if (url.includes("/message")) return response([idle(40), answer(30, 1), idle(20)], "first");
+        return response({ time: { busy: 30, idle: 40 } });
+    });
+    win.select(chat);
+    await flush();
+    win.hover();
+    await flush();
+    assert.equal(chatTotal(win), "–");
+    win.hover();
+    await flush();
+    assert.equal(chatTotal(win), "28");
+    win.event("session.revert.committed", { sessionID: chat.id });
+    await flush();
+    assert.equal(chatTotal(win), "29");
+});
+
+test("a late page cannot leak a prior chat's generation into the next server", async () => {
+    let finish;
+    const win = header((url, { server }) => {
+        if (url.includes("type=compaction")) return response([]);
+        if (url.includes("cursor=next")) return new Promise(resolve => { finish = resolve; });
+        if (url.includes("/message")) return server === "local"
+            ? response([idle(40), answer(30, 70), idle(20), summary(10, 5)])
+            : response([idle(40), answer(30, 2), idle(20)], "next");
+        return response({ time: { busy: 30, idle: 40 } });
+    });
+    win.select(chat);
+    await flush();
+    win.hover();
+    await flush();
+    win.select({ ...chat, serverId: "local" });
+    await flush();
+    finish(response([answer(1, 900)]));
+    await flush();
+    assert.equal(chatTotal(win), "75");
+});

@@ -91,8 +91,15 @@ function indicator(state, timing, prefs, compact, open, hover, now) {
     if (timing.generation != null) row("generation", "Generation time", "≈ " + seconds(timing.generation));
     row("tools", "Tool execution", "≈ " + seconds(timing.tools));
     if (timing.average != null) row("average", "Average decode speed", "≈ " + rate(timing.average));
-    if (stats) {
+    if (stats || visible("chatTokens")) {
         title("This chat");
+        const past = state.past;
+        const known = past && !past.cursor;
+        const chatTotal = known ? count(past.total + (timing.total ?? 0)) : "–";
+        row("chatTokens", "Total generated tokens", (known && timing.provisional ? "≈ " : "") +
+            chatTotal + (known && (past.partial || timing.missingSummary) ? "+" : ""));
+    }
+    if (stats) {
         const split = stats.auto != null ? " (" + stats.auto + " auto, " + stats.manual + " manual)" : "";
         row("compaction", "Compactions", count(stats.total) + split);
         if (stats.last != null) row("compaction", "Last compaction", age(now, stats.last));
@@ -122,7 +129,8 @@ function indicator(state, timing, prefs, compact, open, hover, now) {
         if (s.offered && s.accepted != null && s.accepted <= s.offered)
             row("drafts", "Drafts accepted / offered", ratio(s.accepted, s.offered));
     }
-    rows.push(ui.text("Server readings may include other sessions.\n≈ calculated   ·   – unavailable" + (timing.missingSummary ? "   ·   + partial total" : ""),
+    const partial = timing.missingSummary || (visible("chatTokens") && state.past?.partial);
+    rows.push(ui.text("Server readings may include other sessions.\n≈ calculated   ·   – unavailable" + (partial ? "   ·   + partial total" : ""),
         { size: 11, color: "text-muted", wrap: true }));
     return ui.tooltip({ key: "inference-tip", side: "bottom", align: "end", gap: 6 }, [trigger, ui.col({ w: 334, gap: 5 }, rows)]);
 }

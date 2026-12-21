@@ -84,17 +84,19 @@ function update(turn, type, data, at, eventID) {
     return turn;
 }
 
-// Session history comes newest first. Stop at the preceding idle boundary.
+// History comes newest first. Return the first index belonging to an earlier turn.
 function ingest(turn, messages) {
-    for (const message of messages) {
+    for (let i = 0; i < messages.length; i++) {
+        const message = messages[i];
         const time = message.time || {};
         if (message.type === "idle") {
-            if (turn.running || turn.steps.size || turn.summaries.size || turn.sent) return true;
+            if (turn.running || turn.steps.size || turn.summaries.size || turn.sent || turn.idleID) return i;
+            turn.idleID = message.id;
             turn.end = time.created;
             turn.outcome = message.outcome;
             continue;
         }
-        if (turn.start && time.created < turn.start && message.type !== "user") return true;
+        if (turn.start && time.created < turn.start && message.type !== "user") return i;
         if (message.type === "user" || message.type === "synthetic") turn.sent = time.created;
         if (message.type === "compaction") {
             if (message.status === "completed") turn.summaries.set(message.id ?? time.created, count(message.tokens));
@@ -116,7 +118,19 @@ function ingest(turn, messages) {
                 turn.tools.set(message.id + "/" + part.id, { start: part.time.ran, end: part.time.completed });
         }
     }
-    return false;
+    return -1;
+}
+
+// OpenCode's session usage also includes background generation. Match the visible
+// turn totals instead, retaining only the subtotal and pagination metadata.
+function addHistory(past, messages, offset = 0) {
+    for (let i = offset; i < messages.length; i++) {
+        const m = messages[i];
+        if (m.type !== "assistant" && !(m.type === "compaction" && m.status === "completed")) continue;
+        const n = count(m.tokens);
+        if (n != null) past.total += n;
+        else past.partial = true;
+    }
 }
 
 // A long history read can overlap new step events after a reconnect or tab change.
@@ -187,4 +201,4 @@ function measure(turn, now) {
     };
 }
 
-module.exports = { create, update, ingest, measure, preview, mergeLive, taskKey };
+module.exports = { create, update, ingest, addHistory, measure, preview, mergeLive, taskKey };

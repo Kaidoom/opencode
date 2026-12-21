@@ -33,7 +33,11 @@ Open a local session or a Fedora lab through Fedlab. Click the widget next to th
 - Basalt reports its live `tok_s` directly. llama.cpp decode estimates use differences in the actual decoded counter and Rune's monotonic task clock. Counter decreases and changes of task, backend or model break the sample window. No speed uses character counts.
 - **≈** marks a calculation. **–** marks unavailable data. Sampled peak and average depend on refresh frequency. Draft ratios use the observed slot counters. They may differ from the final response's speculative statistics.
 
-## Chat compactions
+## Chat totals and compactions
+
+**This chat → Total generated tokens** adds up the same output and reasoning as **This turn** across every turn and completed compaction summary in the selected chat. The current turn contributes once, including its provisional count while streaming. Input, cache reads, tool results, failed summaries, and background generation such as automatic titles are excluded. OpenCode's broader session usage can therefore be higher.
+
+Hovering loads any older pages needed to complete the count. The plugin keeps a subtotal while the chat is open and discards message content. **–** means the full history is still loading or unavailable. Hover again to retry after a failed page. **+** marks a known subtotal when a saved record lacks usage. Toggle the row independently under **Settings → Inference → Visible metrics**. The header still shows just the current turn.
 
 **↻** counts completed compactions in the open chat. **Compacting** appears while OpenCode is shortening the conversation. Failed attempts do not increase the counter. Hover over the meter to see the automatic and manual counts, the age of the last successful compaction, the automatic trigger and estimated tokens remaining. Hide the counter and its details under **Settings > Inference > Visible metrics > Chat compactions and estimated tokens remaining**.
 

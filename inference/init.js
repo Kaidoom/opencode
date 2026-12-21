@@ -1,6 +1,6 @@
 const plugin = require("@opencode/plugin");
 const { isFedlab, resolve, slotsURL } = require("./endpoint");
-const { create, update, ingest, measure, preview, mergeLive, taskKey } = require("./turn");
+const { create, update, ingest, addHistory, measure, preview, mergeLive, taskKey } = require("./turn");
 const { track } = require("./compaction");
 const { sum } = require("./slots");
 const settings = require("./settings");
@@ -79,6 +79,37 @@ module.exports = plugin.defineWindow(ctx => {
         changed();
     }
 
+    function page(t, cursor) {
+        const query = cursor ? "cursor=" + Server.EncodeUri(cursor) : "order=desc";
+        const path = "/api/session/" + Server.EncodeUri(t.id) + "/message?limit=32&" + query;
+        return Server.RequestAsync("GET", path, null, { server: t.serverId, timeout: 5 });
+    }
+
+    // Only fetch older pages on demand. Resume at the last successful page after a failure.
+    function loadPast(t) {
+        const past = t.past;
+        if (!t.hovered || !past?.cursor || past.pending || (prefs.Get().hidden || []).includes("chatTokens")) return;
+        past.pending = true;
+        past.task = task.spawn(async () => {
+            try {
+                while (past.cursor && target === t && t.past === past && !disposed) {
+                    const result = await page(t, past.cursor);
+                    if (target !== t || t.past !== past || !result.ok || disposed) return;
+                    const messages = result.json?.data;
+                    if (!Array.isArray(messages)) return;
+                    const next = result.json.cursor?.next;
+                    if (next && (next === past.cursor || past.seen.has(next) || !messages.length)) return;
+                    addHistory(past, messages);
+                    past.seen.add(past.cursor);
+                    past.cursor = next;
+                }
+                past.seen.clear();
+                changed();
+            } catch (_) { /* Leave the total unavailable until the next hover. */ }
+            finally { past.pending = false; past.task = null; }
+        });
+    }
+
     async function loadTurn(t) {
         const stamp = ++t.load;
         const sid = Server.EncodeUri(t.id);
@@ -92,23 +123,36 @@ module.exports = plugin.defineWindow(ctx => {
             turn.end = time.idle;
             turn.outcome = session?.outcome;
         }
-        let query = "?limit=32&order=desc";
+        let cursor;
         const cursors = new Set();
+        let past = { total: 0, partial: false, through: undefined, cursor: undefined, seen: cursors };
         while (current()) {
-            const page = await Server.RequestAsync("GET", "/api/session/" + sid + "/message" + query, null, { server: t.serverId, timeout: 5 });
-            if (!current() || !page.ok) return;
-            const messages = page.json?.data;
+            const result = await page(t, cursor);
+            if (!current() || !result.ok) return;
+            const messages = result.json?.data;
             if (!Array.isArray(messages)) return;
-            if (!messages.length || ingest(turn, messages)) break;
-            const next = page.json?.cursor?.next;
-            if (!next) break;
-            if (cursors.has(next)) return;
-            cursors.add(next);
-            query = "?limit=32&cursor=" + Server.EncodeUri(next);
+            const boundary = ingest(turn, messages);
+            cursor = result.json.cursor?.next;
+            if (cursor && (cursors.has(cursor) || !messages.length)) return;
+            if (boundary >= 0) {
+                past.through = messages[boundary].id;
+                if (past.through && past.through === t.past?.through) past = t.past;
+                else {
+                    addHistory(past, messages, boundary);
+                    past.cursor = cursor;
+                }
+                break;
+            }
+            if (!cursor) break;
+            cursors.add(cursor);
         }
         if (!current() || (!turn.start && !turn.sent && t.turn.start)) return;
+        if (!past.cursor) past.seen.clear();
         if (turn.running) mergeLive(turn, t.turn);
         t.turn = turn;
+        if (t.past !== past && t.past?.task) task.cancel(t.past.task);
+        t.past = past;
+        loadPast(t);
         const saved = history.get(t.key);
         if (saved && saved.start === turn.start) {
             t.last = saved.last;
@@ -132,6 +176,7 @@ module.exports = plugin.defineWindow(ctx => {
 
     function release() {
         target?.compaction?.dispose();
+        if (target?.past?.task) task.cancel(target.past.task);
         if (target?.historyTask) task.cancel(target.historyTask);
         if (target?.configTask) task.cancel(target.configTask);
         target = null;
@@ -165,7 +210,8 @@ module.exports = plugin.defineWindow(ctx => {
         }
         const t = {
             key, id: session.id, serverId: session.serverId, turn: create(session.busy ? System.Now() : undefined, session.busy),
-            load: 0, last: null, reading: null, url: lab ? resolve([], session) : slotsURL(override, true),
+            load: 0, last: null, reading: null, past: null, hovered: false,
+            url: lab ? resolve([], session) : slotsURL(override, true),
         };
         release();
         target = t;
@@ -191,6 +237,12 @@ module.exports = plugin.defineWindow(ctx => {
     }
 
     function begin(t, at) {
+        if (t.past && !t.turn.running) {
+            const previous = measure(t.turn, at);
+            t.past.total += previous.total ?? 0;
+            t.past.partial ||= previous.missingSummary;
+            t.past.through = t.turn.idleID;
+        }
         t.load++;
         t.last = null;
         t.peak = undefined;
@@ -198,6 +250,7 @@ module.exports = plugin.defineWindow(ctx => {
         t.turn = create(at, true);
         t.turn.lastTask = taskKey(t.reading);
         sync();
+        if (!t.past) refresh(t);
     }
 
     function end(t, at, outcome) {
@@ -216,6 +269,11 @@ module.exports = plugin.defineWindow(ctx => {
         const at = body.created || System.Now();
         if (e.type.startsWith("session.compaction.") || e.type === "session.revert.committed") {
             if (e.type.startsWith("session.compaction.")) update(target.turn, e.type, data, at, body.id);
+            else {
+                if (target.past?.task) task.cancel(target.past.task);
+                target.past = null;
+                refresh(target);
+            }
             target.compaction?.event(e.type, data);
             changed();
             return;
@@ -261,7 +319,12 @@ module.exports = plugin.defineWindow(ctx => {
             return view.Memo("header", [target.key, redraw.Version(), props.compact].join("/"), () =>
                 indicator(target, measure(target.turn, now), prefs.Get(), props.compact,
                     () => Layout.OpenSettings("inference"), e => {
-                        if (e.entered) target?.compaction?.hover();
+                        if (!target || target.id !== props.sessionId) return;
+                        target.hovered = e.entered;
+                        if (e.entered) {
+                            loadPast(target);
+                            target.compaction?.hover();
+                        }
                         changed();
                     }, now));
         },

@@ -130,7 +130,7 @@ test("the last completed turn persists across multiple requests and stops at the
         tokens: { reasoning: 5, output: 6 }, content: [],
     });
     const idle = created => ({ type: "idle", outcome: "succeeded", time: { created } });
-    assert.ok(ingest(turn, [idle(8200), message(7000), message(1500), idle(500), message(100)]));
+    assert.equal(ingest(turn, [idle(8200), message(7000), message(1500), idle(500), message(100)]), 3);
     const result = measure(turn, 9900);
     assert.equal(result.tokens, 22);
     assert.equal(result.average, 10);
