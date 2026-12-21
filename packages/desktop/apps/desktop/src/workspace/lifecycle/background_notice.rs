@@ -187,7 +187,7 @@ fn dispatch(s: &mut App, event: Event, tx: &mut Tx) -> bool {
             .into_iter()
             .find(|e| e.target.as_deref() == Some("settings-keep-service-running"));
         match entry {
-            Some(e) => crate::settings::search::reveal(s, &e, tx),
+            Some(e) => crate::settings::reveal_setting(s, e, tx),
             None => s.open_settings_page(crate::settings::pages::Page::General, tx),
         }
     } else if should_quit {
@@ -294,6 +294,7 @@ impl Feature<App> for BackgroundNoticeFeature {
         builder.register_slot(&NOTICE);
         builder.register_overlay(
             OverlayRegistration::<App>::new(OVERLAY_ID)
+                .with_is_open(is_open)
                 .with_render(crate::overlays::layer::ELEVATED_DIALOG, |s, cx| {
                     let p = &crate::palette::pal(s.dark(cx));
                     view(s, p, cx)
