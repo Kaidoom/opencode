@@ -1,6 +1,7 @@
 const plugin = require("@opencode/plugin");
-const { resolve, slotsURL } = require("./endpoint");
+const { isFedlab, resolve, slotsURL } = require("./endpoint");
 const { create, update, ingest, measure } = require("./turn");
+const { track } = require("./compaction");
 const { sum } = require("./slots");
 const settings = require("./settings");
 const { indicator } = require("./view");
@@ -35,7 +36,7 @@ module.exports = plugin.defineWindow(ctx => {
             { status: "Mismatch", slots: [] } : data;
         target.reading = value;
         const turn = target.turn;
-        if (turn.running && value && !measure(turn, System.Now()).working) {
+        if (turn.running && !target.compaction?.state.running && value && !measure(turn, System.Now()).working) {
             if (value.status !== "Online" || target.last?.backend !== value.backend ||
                 (target.last?.model && value.model && target.last.model !== value.model)) {
                 target.peak = undefined;
@@ -80,7 +81,7 @@ module.exports = plugin.defineWindow(ctx => {
         const stamp = ++t.load;
         const sid = Server.EncodeUri(t.id);
         const current = () => t === target && t.load === stamp && !disposed;
-        const info = await Server.RequestAsync("GET", "/api/session/" + sid, null, { timeout: 4 });
+        const info = await Server.RequestAsync("GET", "/api/session/" + sid, null, { server: t.serverId, timeout: 4 });
         if (!current() || !info.ok) return;
         const session = info.json?.data;
         const time = session?.time || {};
@@ -91,7 +92,7 @@ module.exports = plugin.defineWindow(ctx => {
         }
         let query = "?limit=32&order=desc";
         for (let i = 0; i < 16; i++) {
-            const page = await Server.RequestAsync("GET", "/api/session/" + sid + "/message" + query, null, { timeout: 5 });
+            const page = await Server.RequestAsync("GET", "/api/session/" + sid + "/message" + query, null, { server: t.serverId, timeout: 5 });
             if (!current() || !page.ok) return;
             const messages = page.json?.data;
             if (!Array.isArray(messages) || ingest(turn, messages)) break;
@@ -117,7 +118,13 @@ module.exports = plugin.defineWindow(ctx => {
         });
     }
 
+    function startTracker(t, session, docs) {
+        if (t.url && !(prefs.Get().hidden || []).includes("compaction"))
+            t.compaction = track(ctx.services, session, changed, docs);
+    }
+
     function release() {
+        target?.compaction?.dispose();
         if (target?.historyTask) task.cancel(target.historyTask);
         if (target?.configTask) task.cancel(target.configTask);
         target = null;
@@ -127,15 +134,22 @@ module.exports = plugin.defineWindow(ctx => {
         if (disposed) return;
         const session = Sessions.Routed();
         const config = prefs.Get();
-        if (!session || !Server.IsLocal() || config.enabled === false) {
+        const lab = isFedlab(session?.serverId);
+        if (!session || (!lab && !Server.IsLocal()) || config.enabled === false) {
             if (target) {
                 release();
                 sync();
             }
             return;
         }
-        const key = [session.serverId, session.id, session.directory, session.providerId, session.modelId, config.endpoint].join("\n");
+        const provider = session.providerId || (lab && session.usageProviderId);
+        const override = lab ? "" : config.endpoint;
+        const key = [session.serverId, session.id, session.directory, provider, session.modelId, override].join("\n");
         if (!force && target?.key === key) {
+            if ((config.hidden || []).includes("compaction")) {
+                target.compaction?.dispose();
+                target.compaction = null;
+            } else if (!target.compaction) startTracker(target, session);
             if (session.busy !== target.turn.running) {
                 if (session.busy) begin(target, System.Now());
                 else end(target, System.Now(), "succeeded");
@@ -143,22 +157,25 @@ module.exports = plugin.defineWindow(ctx => {
             return;
         }
         const t = {
-            key, id: session.id, turn: create(session.busy ? System.Now() : undefined, session.busy),
-            load: 0, last: null, reading: null, url: slotsURL(config.endpoint, true),
+            key, id: session.id, serverId: session.serverId, turn: create(session.busy ? System.Now() : undefined, session.busy),
+            load: 0, last: null, reading: null, url: lab ? resolve([], session) : slotsURL(override, true),
         };
         release();
         target = t;
         sync();
-        if (config.endpoint) {
+        if (override || (lab && provider)) {
             refresh(t);
+            startTracker(t, session);
             return;
         }
         t.configTask = task.spawn(async () => {
             try {
                 const path = "/api/config?location%5Bdirectory%5D=" + Server.EncodeUri(session.directory);
-                const res = await Server.RequestAsync("GET", path, null, { timeout: 5 });
+                const res = await Server.RequestAsync("GET", path, null, { server: t.serverId, timeout: 5 });
                 if (t !== target || disposed || !res.ok) return;
-                t.url = resolve(res.json?.data || res.json, session);
+                const docs = res.json?.data || res.json;
+                t.url = resolve(docs, session);
+                startTracker(t, session, docs);
                 sync();
                 observe();
                 refresh(t);
@@ -184,10 +201,15 @@ module.exports = plugin.defineWindow(ctx => {
     }
 
     function event(e) {
-        if (!target || disposed) return;
+        if (!target || disposed || (e.serverId && e.serverId !== target.serverId)) return;
         const body = e.data || {};
         const data = body.sessionID ? body : body.data;
         if (data?.sessionID !== target.id) return;
+        if (e.type.startsWith("session.compaction.") || e.type === "session.revert.committed") {
+            target.compaction?.event(e.type, data);
+            return;
+        }
+        if (e.type === "session.step.ended") target.compaction?.event(e.type, data);
         const at = body.created || System.Now();
         if (e.type === "session.execution.started") return begin(target, at);
         if (e.type.startsWith("session.execution.")) return end(target, at, e.type.slice("session.execution.".length));
@@ -198,6 +220,8 @@ module.exports = plugin.defineWindow(ctx => {
     }
 
     for (const name of ["execution.", "step.", "reasoning.started", "reasoning.ended", "tool.called", "tool.success", "tool.failed"])
+        Server.OnEvent("session." + name).Connect(event);
+    for (const name of ["compaction.started", "compaction.ended", "compaction.failed", "revert.committed"])
         Server.OnEvent("session." + name).Connect(event);
     Server.OnEvent("config.updated").Connect(() => route(true));
     Server.Connected.Connect(() => route(true));
@@ -227,7 +251,10 @@ module.exports = plugin.defineWindow(ctx => {
             if (!target?.url || props.active === false || target.id !== props.sessionId) return null;
             return view.Memo("header", [target.key, redraw.Version(), props.compact].join("/"), () =>
                 indicator(target, measure(target.turn, now), prefs.Get(), props.compact,
-                    () => Layout.OpenSettings("inference"), () => redraw.Fire()));
+                    () => Layout.OpenSettings("inference"), e => {
+                        if (e.entered) target?.compaction?.hover();
+                        changed();
+                    }, now));
         },
     });
     connected = live.State() === "active";

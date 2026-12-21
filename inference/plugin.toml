@@ -1,7 +1,7 @@
 id = "inference"
 name = "Inference"
 description = "Local llama.cpp and Basalt telemetry in the session header"
-version = "1.0.0"
+version = "1.2.1"
 contract = "1.21"
 entry = "init.js"
 app = "app.js"

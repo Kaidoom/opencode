@@ -6,6 +6,7 @@ const metrics = {
     model: "Model name", ttft: "Time to first token", prompt: "Prompt processing", context: "Slot context",
     drafts: "Draft acceptance", average: "Average speed", peak: "Peak server speed",
     generation: "Generation time", tools: "Tool execution time",
+    compaction: "Chat compactions and estimated tokens remaining",
 };
 
 function install(ctx, prefs) {
@@ -40,7 +41,7 @@ function install(ctx, prefs) {
         };
         const rows = [
             toggle("enabled", "Enable inference telemetry", p.enabled !== false, enabled => save({ enabled }),
-                "Only local servers. Live readings may include other clients."),
+                "Local and Fedlab sessions. Live readings may include other clients."),
             select("backend", "Backend", p.backend || "Auto", ["Auto", "llama.cpp", "Basalt"], backend => save({ backend })),
             select("interval", "Refresh interval", p.interval || 500, [250, 500, 1000, 2000, 5000], interval => save({ interval: Number(interval) })),
         ];
@@ -54,7 +55,7 @@ function install(ctx, prefs) {
                 ui.button({ key: "save-endpoint", text: "Apply", variant: "neutral", disabled: invalid, onPress: apply }),
             ]),
             ui.text(invalid ? "Enter a local URL without credentials, query or fragment." :
-                "Blank uses the selected loopback provider. A private LAN IP requires an explicit URL.",
+                "Blank uses the local provider. Private LAN addresses require an explicit URL. Fedlab always follows the selected backend.",
                 { size: 12, wrap: true, color: invalid ? "status-danger" : "text-weak" }),
             ui.text("Visible metrics", { size: 13, weight: "medium", color: "text-base" }),
             ui.settingsList({ key: "metrics" }, visibility),

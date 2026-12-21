@@ -4,6 +4,13 @@ A standalone Rune plugin for monitoring llama.cpp and Basalt from the session he
 
 ## Install on Linux
 
+This branch tracks Inference independently of OpenCode Desktop and [Fedlab](https://github.com/Kaidoom/opencode/tree/codex/fedlab-plugin). To get just the plugin source, run
+
+```sh
+git clone --single-branch --branch codex/inference-plugin https://github.com/Kaidoom/opencode.git opencode-inference
+cd opencode-inference
+```
+
 Copy the `inference` directory into the stable Rune plugin directory under `$XDG_DATA_HOME`. With the default data directory, install from this repository with the following commands.
 
 ```sh
@@ -16,12 +23,30 @@ When Rune asks to enable **Inference**, review the network permission and choose
 
 ## Settings and interpretation
 
-Select a local provider and open a session. Click the widget next to the context indicator or open **Settings → Inference**. Auto detects the backend by the response schema at every refresh. A fixed backend displays a mismatch if the server changes. The active interval defaults to 500 ms. The app half shares polling across windows, slows to at least four seconds while idle and backs off for failures.
+Open a local session or a Fedora lab through Fedlab. Click the widget next to the context indicator or open **Settings → Inference**. Auto detects the backend by the response schema at every refresh. A fixed backend displays a mismatch if the server changes. The active interval defaults to 500 ms. The app half shares polling across windows, slows to at least four seconds while idle and backs off for failures.
 
 - **Server** covers active slots, including work other clients may have started. Neither backend identifies the OpenCode session. Hover for the model, per-slot statistics and available prompt, context, time-to-first-token and speculative draft figures.
 - **This turn** uses OpenCode events and recorded message timings. Elapsed includes reasoning, subsequent requests and tools. Generation uses the first-token to end-of-stream interval of each step. Tool wall time counts overlapping calls once. Completed totals use output and reasoning token usage. A short request may finish between polls. The last observed server sample can therefore be lower than the final turn count.
 - Basalt reports its live `tok_s` directly. llama.cpp decode estimates use differences in the actual decoded counter and Rune's monotonic task clock. Counter decreases and changes of task, backend or model break the sample window. No speed uses character counts.
 - **≈** marks a calculation. **–** marks unavailable data. Sampled peak and average depend on refresh frequency. Draft ratios use the observed slot counters. They may differ from the final response's speculative statistics.
+
+## Chat compactions
+
+**↻** counts completed compactions in the open chat. **Compacting** appears while OpenCode is shortening the conversation. Failed attempts do not increase the counter. Hover over the meter to see the automatic and manual counts, the age of the last successful compaction, the automatic trigger and estimated tokens remaining. Hide the counter and its details under **Settings > Inference > Visible metrics > Chat compactions and estimated tokens remaining**.
+
+The plugin reads the selected server's saved compaction messages on opening a chat and after compaction or a committed revert. Reopening a saved chat restores the count, including after an OpenCode restart or a model switch. Each chat has its own history. Discarding a temporary Fedlab sandbox also discards its chats.
+
+**Until compaction** estimates room before OpenCode's next automatic threshold. On hover, Inference reads the chat's context usage and prefers the server's trigger. If unavailable, it uses the selected model's input window and OpenCode 2.6's buffer rules. For example, a 131,072-token window with a 32,768-token reserve has a trigger of 98,304. The plugin subtracts the most recent measured prompt (including cache reads and writes), output and reasoning. It uses OpenCode's context estimate when no measurement exists. Newly generated tokens and tool results can change the next prompt before OpenCode measures it. An automatic threshold is an estimate, and manual compaction can happen earlier.
+
+The counter uses OpenCode events independently of the inference sampling interval. The plugin requests context details only on hover, ignores the text of summaries, and stores no per-chat data on disk. It cannot trigger or change compaction.
+
+## Fedlab sessions
+
+Rune identifies these sessions by the desktop plugin's `fedlab:<profile>` server key. Inference runs on the desktop and polls `http://127.0.0.1:1234/slots` for `llama.cpp` or `http://127.0.0.1:8081/slots` for `flap`. These mirror the desktop destinations in Fedlab's `bridge.py`. Neither the lab's private relay address nor a manual telemetry URL controls this mapping. Other remote servers and unknown lab providers have no widget.
+
+The selected provider takes priority. While session details load, the plugin can use the last recorded provider or the server's default model. Generation and prefill rates need live samples. The widget can recover recorded turn timings when loaded midway through a benchmark.
+
+After updating the files, open **Settings > Extensions > Plugins** and reload **Inference**. Approve the existing network permission if Rune asks. Leave Fedlab running to keep a temporary lab alive.
 
 ## Network and privacy
 
@@ -31,4 +56,4 @@ Only use a trusted endpoint. Rune 2.6.0's HTTP API controls redirects internally
 
 ## Verify
 
-Run `node --test test/*.test.js` with Node 22 or later. The standalone tests exercise the adapters, timing, session attribution, endpoint parsing, backoff and shared polling. For an integration check, load the folder into a Rune desktop with a local session, hover during reasoning, then check the subdued summary after completion. The tests and this document are unnecessary at runtime.
+Run `node --test test/*.test.js` with Node 22 or later. The standalone tests exercise the adapters, timing, session attribution, endpoint parsing, backoff, shared polling, compaction history and token estimates. For an integration check, load the folder into a Rune desktop with a local session, hover during reasoning, then check the subdued summary after completion. The tests and this document are unnecessary at runtime.

@@ -21,9 +21,14 @@ function slotsURL(input, explicit) {
     return m[1].toLowerCase() + "://" + host + port + path + (path.endsWith("/slots") ? "" : "/slots");
 }
 
+function isFedlab(serverId) {
+    return typeof serverId === "string" && /^fedlab:[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(serverId);
+}
+
 function resolve(config, session) {
     const docs = Array.isArray(config) ? config.filter(e => e && e.type === "document" && e.info).map(e => e.info).reverse() : [];
-    let provider = session.providerId;
+    const lab = isFedlab(session.serverId);
+    let provider = session.providerId || (lab && session.usageProviderId);
     let id = session.modelId;
     if (!provider) {
         const ref = docs.find(d => d.model)?.model;
@@ -37,6 +42,12 @@ function resolve(config, session) {
         }
     }
     if (!provider) return null;
+    if (lab) {
+        // Fedlab relay ports belong to the guest. Only poll the two desktop origins in bridge.py.
+        if (provider === "llama.cpp") return "http://127.0.0.1:1234/slots";
+        if (provider === "flap") return "http://127.0.0.1:8081/slots";
+        return null;
+    }
     for (const doc of docs) {
         const p = doc.providers?.[provider];
         const base = p?.models?.[id]?.settings?.baseURL ?? p?.settings?.baseURL;
@@ -45,4 +56,4 @@ function resolve(config, session) {
     return null;
 }
 
-module.exports = { slotsURL, resolve };
+module.exports = { slotsURL, resolve, isFedlab };
