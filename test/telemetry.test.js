@@ -137,3 +137,24 @@ test("the last completed turn persists across multiple requests and stops at the
     assert.equal(result.elapsed, 7.2);
     assert.equal(result.ttft, 0.5);
 });
+
+test("live Basalt estimates pause for ambiguous or stale samples and reconcile with session usage", () => {
+    const { preview } = require("../inference/turn");
+    const turn = create(1000, true);
+    const start = id => update(turn, "session.step.started", { assistantMessageID: id }, 1100);
+    start("a");
+    const reading = sample([basalt], 1);
+    preview(turn, { ...reading, shared: true });
+    preview(turn, sample([basalt, { ...basalt, id: 1 }], 2));
+    assert.equal(measure(turn, 1200).total, 0);
+    preview(turn, reading);
+    preview(turn, sample([{ ...basalt, generated: 5 }], 3));
+    preview(turn, { status: "Offline", slots: [] });
+    assert.equal(measure(turn, 1300).total, 210);
+    update(turn, "session.step.ended", { assistantMessageID: "a", tokens: { output: 211 } }, 1400);
+    start("b");
+    preview(turn, reading);
+    assert.equal(measure(turn, 1500).total, 211);
+    preview(turn, sample([{ ...basalt, started: 18, generated: 1 }], 4));
+    assert.equal(measure(turn, 1600).total, 212);
+});

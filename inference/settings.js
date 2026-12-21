@@ -3,7 +3,7 @@ const { slotsURL } = require("./endpoint");
 
 const metrics = {
     state: "Inference state", rate: "Tokens per second", tokens: "Generated tokens", elapsed: "Elapsed time",
-    model: "Model name", ttft: "Time to first token", prompt: "Prompt processing", context: "Slot context",
+    requests: "Inference requests", model: "Model name", ttft: "Time to first token", prompt: "Prompt processing", context: "Slot context",
     drafts: "Draft acceptance", average: "Average speed", peak: "Peak server speed",
     generation: "Generation time", tools: "Tool execution time",
     compaction: "Chat compactions and estimated tokens remaining",

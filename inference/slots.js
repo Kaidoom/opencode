@@ -56,6 +56,7 @@ function sample(json, at, previous) {
         slot.model = model(r.model);
         slot.capacity = number(r.n_ctx);
         const taskID = isBasalt ? number(r.started) : number(r.id_task) ?? model(r.id_task);
+        slot.taskID = taskID;
         const before = previous?.backend === backend ? previous.counters?.[r.id] : undefined;
         const same = before && at > before.at && before.taskID === taskID && before.model === slot.model &&
             (slot.generated || 0) >= (before.generated || 0) && (slot.processed || 0) >= (before.processed || 0);

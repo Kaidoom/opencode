@@ -1,6 +1,6 @@
 const plugin = require("@opencode/plugin");
 const { isFedlab, resolve, slotsURL } = require("./endpoint");
-const { create, update, ingest, measure } = require("./turn");
+const { create, update, ingest, measure, preview, mergeLive, taskKey } = require("./turn");
 const { track } = require("./compaction");
 const { sum } = require("./slots");
 const settings = require("./settings");
@@ -36,7 +36,9 @@ module.exports = plugin.defineWindow(ctx => {
             { status: "Mismatch", slots: [] } : data;
         target.reading = value;
         const turn = target.turn;
-        if (turn.running && !target.compaction?.state.running && value && !measure(turn, System.Now()).working) {
+        const sampling = turn.running && value && !measure(turn, System.Now()).working;
+        if (sampling) preview(turn, value);
+        if (sampling && !turn.compacting && !target.compaction?.state.running) {
             if (value.status !== "Online" || target.last?.backend !== value.backend ||
                 (target.last?.model && value.model && target.last.model !== value.model)) {
                 target.peak = undefined;
@@ -91,16 +93,21 @@ module.exports = plugin.defineWindow(ctx => {
             turn.outcome = session?.outcome;
         }
         let query = "?limit=32&order=desc";
-        for (let i = 0; i < 16; i++) {
+        const cursors = new Set();
+        while (current()) {
             const page = await Server.RequestAsync("GET", "/api/session/" + sid + "/message" + query, null, { server: t.serverId, timeout: 5 });
             if (!current() || !page.ok) return;
             const messages = page.json?.data;
-            if (!Array.isArray(messages) || ingest(turn, messages)) break;
+            if (!Array.isArray(messages)) return;
+            if (!messages.length || ingest(turn, messages)) break;
             const next = page.json?.cursor?.next;
             if (!next) break;
+            if (cursors.has(next)) return;
+            cursors.add(next);
             query = "?limit=32&cursor=" + Server.EncodeUri(next);
         }
         if (!current() || (!turn.start && !turn.sent && t.turn.start)) return;
+        if (turn.running) mergeLive(turn, t.turn);
         t.turn = turn;
         const saved = history.get(t.key);
         if (saved && saved.start === turn.start) {
@@ -189,6 +196,7 @@ module.exports = plugin.defineWindow(ctx => {
         t.peak = undefined;
         history.delete(t.key);
         t.turn = create(at, true);
+        t.turn.lastTask = taskKey(t.reading);
         sync();
     }
 
@@ -205,16 +213,17 @@ module.exports = plugin.defineWindow(ctx => {
         const body = e.data || {};
         const data = body.sessionID ? body : body.data;
         if (data?.sessionID !== target.id) return;
+        const at = body.created || System.Now();
         if (e.type.startsWith("session.compaction.") || e.type === "session.revert.committed") {
+            if (e.type.startsWith("session.compaction.")) update(target.turn, e.type, data, at, body.id);
             target.compaction?.event(e.type, data);
+            changed();
             return;
         }
         if (e.type === "session.step.ended") target.compaction?.event(e.type, data);
-        const at = body.created || System.Now();
         if (e.type === "session.execution.started") return begin(target, at);
         if (e.type.startsWith("session.execution.")) return end(target, at, e.type.slice("session.execution.".length));
         if (!target.turn.running) return;
-        target.load++;
         update(target.turn, e.type, data, at);
         changed();
     }

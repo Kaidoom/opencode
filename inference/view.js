@@ -42,11 +42,13 @@ function indicator(state, timing, prefs, compact, open, hover, now) {
     const done = !turn.running && timing.elapsed != null;
     const value = done && state.last ? state.last : state.reading;
     const slots = value?.slots || [];
-    const live = turn.running && !stats?.running && !timing.working && slots.length > 0;
+    const compacting = turn.compacting || stats?.running;
+    const live = turn.running && !compacting && !timing.working && slots.length > 0;
     const speed = done ? timing.average : live ? sum(slots, "rate") : undefined;
-    const tokens = live ? sum(slots, "generated") : timing.tokens;
+    const tokens = timing.total;
+    const total = (timing.provisional ? "≈ " : "") + count(tokens) + (timing.missingSummary && tokens != null ? "+" : "");
     const derived = value?.backend === "llama.cpp";
-    const label = stats?.running ? "Compacting" : phase(turn, timing, value, live);
+    const label = compacting ? "Compacting" : phase(turn, timing, value, live);
     const fields = [];
     function field(text, width) {
         fields.push(ui.text(text, {
@@ -55,9 +57,9 @@ function indicator(state, timing, prefs, compact, open, hover, now) {
         }));
     }
     if (visible("state")) field((live ? "Server · " : "") + label, 125);
-    else if (live && (visible("rate") || visible("tokens"))) field("Server", 48);
+    else if (live && visible("rate")) field("Server", 48);
     if (visible("rate")) field((speed != null && (derived || done) ? "≈ " : "") + rate(speed), 106);
-    if (visible("tokens")) field(count(tokens) + (tokens === 1 ? " token" : " tokens"), 101);
+    if (visible("tokens")) field(total + (tokens === 1 ? " token" : " tokens"), 124);
     if (visible("elapsed")) field(elapsed, 60);
     if (stats) field("↻ " + count(stats.total), 44);
     if (!fields.length) return null;
@@ -80,7 +82,11 @@ function indicator(state, timing, prefs, compact, open, hover, now) {
     }
     title("This turn");
     row("elapsed", "Elapsed", elapsed);
-    row("tokens", "Generated tokens", count(timing.tokens));
+    row("tokens", "Generated tokens", (timing.provisional && !turn.compacting ? "≈ " : "") + count(timing.tokens));
+    row("tokens", "Compaction tokens", (timing.provisional && turn.compacting ? "≈ " : "") + count(timing.summaryTokens));
+    row("tokens", "Total generated", total);
+    row("requests", "Inference requests", count(timing.requests));
+    row("compaction", "Compactions", count(timing.compactions));
     if (timing.ttft != null) row("ttft", "Time to first token", "≈ " + seconds(timing.ttft));
     if (timing.generation != null) row("generation", "Generation time", "≈ " + seconds(timing.generation));
     row("tools", "Tool execution", "≈ " + seconds(timing.tools));
@@ -116,7 +122,7 @@ function indicator(state, timing, prefs, compact, open, hover, now) {
         if (s.offered && s.accepted != null && s.accepted <= s.offered)
             row("drafts", "Drafts accepted / offered", ratio(s.accepted, s.offered));
     }
-    rows.push(ui.text("Server readings may include other sessions.\n≈ calculated   ·   – unavailable",
+    rows.push(ui.text("Server readings may include other sessions.\n≈ calculated   ·   – unavailable" + (timing.missingSummary ? "   ·   + partial total" : ""),
         { size: 11, color: "text-muted", wrap: true }));
     return ui.tooltip({ key: "inference-tip", side: "bottom", align: "end", gap: 6 }, [trigger, ui.col({ w: 334, gap: 5 }, rows)]);
 }

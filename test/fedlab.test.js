@@ -282,3 +282,142 @@ test("elapsed time uses the same whole units in the header and tooltip", () => {
         assert.equal(tooltip.find(row => row[0] === "Elapsed")[1], expected);
     }
 });
+
+const inline = win => win.render()[0].flat().find(text => / tokens?$/.test(text));
+const field = (win, name) => win.render()[1].find(row => row[0] === name)?.[1];
+
+test("one turn keeps its live count across tools, compaction, stale slots and the final idle event", () => {
+    const win = header();
+    win.select({ ...chat, busy: true });
+    const emit = (name, data) => win.event("session." + name, { sessionID: chat.id, ...data });
+    const step = (id, name, data) => emit("step." + name, { assistantMessageID: id, ...data });
+    const sample = (taskID, generated) => win.sample(desktop, { id: 0, phase: "Generating", taskID, generated });
+    sample(0, 900);
+    assert.equal(inline(win), "0 tokens");
+    step("a", "started");
+    sample(1, 75);
+    assert.equal(inline(win), "≈ 75 tokens");
+    step("a", "streamed");
+    emit("tool.called", { assistantMessageID: "a", id: "read" });
+    sample(2, 2400);
+    assert.equal(inline(win), "≈ 75 tokens");
+    step("a", "ended", { tokens: { input: 600, output: 70, reasoning: 10 } });
+    assert.equal(inline(win), "80 tokens");
+    emit("tool.success", { assistantMessageID: "a", id: "read" });
+    emit("compaction.started");
+    sample(1, 85);
+    assert.equal(inline(win), "80 tokens");
+    sample(3, 10);
+    assert.equal(inline(win), "≈ 90 tokens");
+    assert.equal(field(win, "Compaction tokens"), "≈ 10");
+    emit("compaction.ended", { tokens: { output: 12 } });
+    emit("compaction.ended", { tokens: { output: 12 } });
+    assert.equal(inline(win), "92 tokens");
+    step("b", "started");
+    sample(3, 11);
+    assert.equal(inline(win), "92 tokens");
+    sample(4, 30);
+    assert.equal(inline(win), "≈ 122 tokens");
+    sample(5, 900);
+    assert.equal(inline(win), "≈ 122 tokens");
+    step("b", "ended", { tokens: { output: 31 } });
+    emit("execution.succeeded");
+    assert.equal(inline(win), "123 tokens");
+    assert.equal(field(win, "Generated tokens"), "111");
+    assert.equal(field(win, "Compaction tokens"), "12");
+    assert.equal(field(win, "Total generated"), "123");
+    assert.equal(field(win, "Inference requests"), "2");
+    assert.equal(field(win, "Compactions"), "1");
+    emit("execution.started");
+    assert.equal(inline(win), "0 tokens");
+});
+
+test("restored 39-step turn includes the compaction summary once across paged history", async () => {
+    const steps = (n, total, start) => Array.from({ length: n }, (_, i) => ({
+        type: "assistant", id: "step" + (start + i), time: { created: start + i, completed: start + i + 1 },
+        tokens: { output: i ? 1000 : total - 1000 * (n - 1) },
+    }));
+    const summary = { ...completed("auto", 150), id: "summary", tokens: { output: 17000, reasoning: 197 } };
+    const history = [
+        { type: "idle", time: { created: 10 } }, ...steps(19, 88169, 100), summary,
+        ...steps(20, 25131, 200), { type: "idle", time: { created: 300 } },
+    ].reverse();
+    const win = header(url => {
+        if (url.includes("type=compaction")) return response([summary, completed("manual", 2)]);
+        if (url.includes("cursor=page2")) return response(history.slice(32));
+        if (url.includes("/message")) return response(history.slice(0, 32), "page2");
+        return response({ time: { busy: 100, idle: 300 } });
+    });
+    win.select(chat);
+    await flush();
+    assert.equal(inline(win), "130,497 tokens");
+    assert.equal(field(win, "Generated tokens"), "113,300");
+    assert.equal(field(win, "Compaction tokens"), "17,197");
+    assert.equal(field(win, "Total generated"), "130,497");
+    assert.equal(field(win, "Inference requests"), "39");
+    assert.equal(field(win, "Compactions"), "1");
+    assert.match(display(win), /2 \(1 auto, 1 manual\)/);
+});
+
+test("hidden chat stats still account for completed summaries and ignore failed compactions", () => {
+    const win = header();
+    win.hide(["compaction"]);
+    win.select({ ...chat, busy: true });
+    const emit = (name, output) => win.event("session.compaction." + name, { sessionID: chat.id, tokens: { output } });
+    emit("started");
+    emit("failed", 30);
+    emit("started");
+    emit("ended", 10);
+    emit("started");
+    emit("ended", 20);
+    assert.equal(inline(win), "30 tokens");
+    assert.equal(field(win, "Compactions"), undefined);
+    win.hide(["tokens", "requests"]);
+    assert.equal(inline(win), undefined);
+    assert.equal(field(win, "Inference requests"), undefined);
+    assert.equal(field(win, "Compactions"), "2");
+});
+
+test("reconnecting during a request combines earlier history with events arriving mid-read", async () => {
+    let finish;
+    const win = header(url => {
+        if (url.includes("type=compaction")) return response([]);
+        if (url.includes("/message")) return new Promise(resolve => { finish = resolve; });
+        return response({ time: { busy: 1000 } });
+    });
+    win.select({ ...chat, busy: true });
+    await flush();
+    win.event("session.step.started", { sessionID: chat.id, assistantMessageID: "new", started: 3000 });
+    win.sample(desktop, { id: 0, phase: "Generating", taskID: 10, generated: 55 });
+    finish(response([
+        { type: "assistant", id: "new", time: { created: 3000 } },
+        { ...completed("auto", 2400), id: "summary", tokens: { output: 80 } },
+        { type: "assistant", id: "first", time: { created: 1000, completed: 2000 }, tokens: { output: 100 } },
+    ]));
+    await flush();
+    assert.equal(inline(win), "≈ 235 tokens");
+    win.event("session.step.ended", { sessionID: chat.id, assistantMessageID: "new", tokens: { output: 56 } });
+    assert.equal(inline(win), "236 tokens");
+    assert.equal(field(win, "Inference requests"), "2");
+});
+
+test("turn history beyond 512 messages reaches the preceding idle and flags unavailable summary usage", async () => {
+    const win = header(url => {
+        if (url.includes("type=compaction")) return response([]);
+        if (!url.includes("/message")) return response({ time: { busy: 1, idle: 3000 } });
+        const page = Number(url.split("cursor=")[1] || 0);
+        if (page === 17) return response([
+            { ...completed("auto", 2), id: "unknown" },
+            { type: "idle", time: { created: 1 } },
+            { type: "assistant", id: "previous", tokens: { output: 9000 } },
+        ]);
+        return response(Array.from({ length: 32 }, (_, i) => ({
+            type: "assistant", id: String(page * 32 + i), tokens: { output: 1 }, time: { created: 2000 - page * 32 - i },
+        })), String(page + 1));
+    });
+    win.select(chat);
+    await flush();
+    assert.equal(inline(win), "544+ tokens");
+    assert.equal(field(win, "Inference requests"), "544");
+    assert.equal(field(win, "Compaction tokens"), "–");
+});

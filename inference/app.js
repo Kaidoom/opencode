@@ -52,7 +52,10 @@ module.exports = plugin.defineApp(ctx => {
             entry.flight = null;
             entry.last = reading;
             entry.failures = reading && (reading.status === "Online" || reading.status === "No model") ? 0 : entry.failures + 1;
-            const next = reading ? { status: reading.status, backend: reading.backend, model: reading.model, slots: reading.slots }
+            // Concurrent active windows cannot associate a server task with just one turn.
+            let active = 0;
+            entry.users.forEach(running => { if (running) active++; });
+            const next = reading ? { status: reading.status, backend: reading.backend, model: reading.model, slots: reading.slots, shared: active > 1 }
                 : { status: "Offline", slots: [] };
             const signature = JSON.stringify(next);
             if (entry.signature !== signature) {
