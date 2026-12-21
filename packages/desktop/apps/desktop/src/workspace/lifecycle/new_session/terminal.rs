@@ -1,7 +1,7 @@
 //! A draft needs a server session to own its PTYs. Reuse the start lifecycle without an
 //! outbox row, so a new worktree resolves before either the session or the shell is created.
 
-use super::{Event, Place};
+use super::{Event, Held, Place};
 use crate::servers::runtime;
 use crate::session::composer::secrets;
 use crate::{App, Route};
@@ -27,6 +27,7 @@ impl App {
         };
         let id = opencode_kit::client::session_id();
         let server = runtime::active(self).clone();
+        crate::windows::peer::watch_session(self, &id);
         let scope = secrets::scope_key(self);
         let draft = self.prepare_start(&id, directory, tx);
 
@@ -60,20 +61,26 @@ impl App {
         self.promote_draft_blobs(session, draft);
     }
 
-    pub(super) fn create_terminal_session(&mut self, id: &str, directory: String) {
+    pub(super) fn create_from_draft(&mut self, id: &str, directory: String, held: Option<Held>) {
+        if let Some(held) = held {
+            self.set_start_directory(id, &directory);
+            self.release_prepared(&held.id, Some(directory));
+            return;
+        }
+
         let Some(info) = self.session_untracked(id) else { return };
         let agent = (!info.agent.is_empty()).then(|| info.agent.to_string());
         let model = info.model.clone();
         let session = id.to_owned();
         let key = runtime::active(self).clone();
-        self.job(move |srv| {
-            let result = srv.create_session_as(&session, &directory, agent.as_deref(), model.as_deref());
+        self.job_async(move |srv| async move {
+            let result = srv.create_session_as(&session, &directory, agent.as_deref(), model.as_deref()).await;
             Box::new(move |s: &mut App, tx: &mut Tx| {
                 runtime::with_server(s, &key, |s| match result {
                     Ok(mut info) => { s.created_ack(&mut info, tx); }
                     Err(error) => { s.start_failed(&session, "", &error, tx); }
                 });
-            })
+            }) as crate::jobs::Apply
         });
     }
 }

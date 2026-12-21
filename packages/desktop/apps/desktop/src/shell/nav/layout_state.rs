@@ -329,6 +329,34 @@ impl App {
         }
     }
 
+    pub(crate) fn can_toggle_sidebar(&self) -> bool {
+        !self.narrow()
+    }
+
+    pub(crate) fn toggle_sidebar(&mut self, tx: &mut Tx) -> bool {
+        if !self.can_toggle_sidebar() {
+            return false;
+        }
+        if self.layout.previous_dock.is_some() {
+            self.sync_tab_layout(tx);
+            return true;
+        }
+        if !self.tab_layout().has_sidebar() {
+            self.layout.previous_dock = Some(*self.sidebar_open);
+            *self.sidebar_open = true;
+            self.switch_tab_layout(TabLayout::Vertical, tx);
+            return true;
+        }
+        crate::view::sidebar::toggle_dock(self, tx);
+        *self.sidebar_open = !*self.sidebar_open;
+        let event = if *self.sidebar_open { PeekEvent::DockOpened } else { PeekEvent::DockClosed };
+        self.peek_event(event, *self.clock);
+        if self.peek_state().due().is_some() {
+            tx.wake_after(Duration::from_secs_f64(PEEK_HANDOFF_TIMEOUT));
+        }
+        true
+    }
+
     /// Reconciles the shell layout with Settings' Layout and Tab position, and starts the switch.
     /// It ends a tab drag, a rename and the peek first, so nothing is mid-gesture while the tabs fly.
     pub fn sync_tab_layout(&mut self, tx: &mut Tx) {

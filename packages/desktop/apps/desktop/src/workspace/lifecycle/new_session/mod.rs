@@ -480,12 +480,7 @@ impl App {
                         }) as crate::jobs::Apply
                     });
                 }
-                Effect::Create { directory, held: None } => self.create_terminal_session(id, directory),
-                Effect::Create { directory, held: Some(held) } => {
-                    self.set_start_directory(id, &directory);
-                    // Its row goes from Preparing to Waiting, on to the folder the session runs in.
-                    self.release_prepared(&held.id, Some(directory));
-                }
+                Effect::Create { directory, held } => self.create_from_draft(id, directory, held),
                 Effect::Lookup => {
                     if let Source::Live { requests: Some(r), .. } = &*self.source { r.send(Request::Lookup(id.to_owned())).ok(); }
                 }
@@ -625,11 +620,8 @@ impl App {
         if held.is_none() {
             self.restore_terminal_draft(session, &draft);
         }
-        let follow_up = crate::restore::draft_key(&Route::here(session.to_owned())).and_then(|key| {
-            let captured = Some(self.capture_draft(&key)).filter(|d| !d.is_empty());
-            self.kernel.slots.get_mut(&crate::restore::RESTORE).clear_draft_memory(&key);
-            captured
-        });
+        let follow_up = Some(self.capture_draft(session)).filter(|d| !d.is_empty());
+        self.kernel.slots.get_mut(&crate::restore::RESTORE).clear_draft_memory(session);
         if on_session {
             self.drop_shown_draft();
             *self.route = Route::Draft(draft.clone());
