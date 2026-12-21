@@ -1,0 +1,5 @@
+{
+ "extends":"../opencode/packages/desktop/plugins/tsconfig.json",
+ "compilerOptions":{"checkJs":true,"skipLibCheck":true},
+ "include":["../opencode/packages/desktop/plugins/opencode.d.ts","../opencode/packages/desktop/plugins/types/**/*.d.ts","fedlab/*.js"]
+}

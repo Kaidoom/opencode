@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+.env
+.env.*
+*.log
+*.zip
+*.sqlite*
+*.db
+/config.json
+/opencode.json
+
+# Local previews include desktop paths and sandbox profile details.
+/docs/*.png
