@@ -96,7 +96,7 @@ impl binding::Service for TerminalServiceHost {
             let origin = crate::surfaces::split::ActionOrigin::capture_for_session(app, session_id.as_deref());
             app.later(Box::new(move |s: &mut App, tx: &mut Tx| {
                 if origin.matches_foreground(s) && session_id.as_deref().is_none_or(|id| s.active_session_id() == Some(id)) {
-                    crate::terminal::split::create_tab_with_origin(s, None, origin, tx);
+                    s.create_terminal_tab(None, tx);
                 }
             }));
             Ok(())
@@ -108,7 +108,7 @@ impl binding::Service for TerminalServiceHost {
             let origin = crate::surfaces::split::ActionOrigin::capture(app);
             app.later(Box::new(move |s: &mut App, tx: &mut Tx| {
                 if origin.matches_foreground(s) {
-                    crate::terminal::split::toggle_with_origin(s, origin, tx);
+                    s.toggle_terminal(tx);
                 }
             }));
             Ok(())

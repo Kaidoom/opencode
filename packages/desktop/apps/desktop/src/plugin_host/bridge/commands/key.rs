@@ -78,7 +78,7 @@ fn visit_matching(
             if require_editable && c.spec.editable != Some(true) {
                 continue;
             }
-            if c.spec.requires_session == Some(true) && !has_session {
+            if c.spec.requires_session == Some(true) && !has_session && !super::accepts_draft(app, c.key) {
                 continue;
             }
             if !bind_matches(c.key, c.spec.bind.as_deref(), ev, tx) {

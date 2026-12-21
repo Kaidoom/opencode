@@ -142,13 +142,14 @@ fn flag(app: &App, i: usize, key: &str, name: &str, f: Option<&JsFn>, value: Opt
 
 pub use super::command_flags::section;
 
+/// Keep the palette and keyboard dispatch in sync on the new-session page.
+fn accepts_draft(app: &App, id: &str) -> bool {
+    matches!(id, "terminal.toggle" | "terminal.new") && app.can_open_terminal()
+}
+
 /// Whether a command is offered now.
 pub fn offered(app: &App, c: &Cmd) -> bool {
-    // The bundled terminal commands can promote a project draft without sending a prompt.
-    if matches!(c.id, "terminal.toggle" | "terminal.new") {
-        return c.enabled && app.can_open_terminal();
-    }
-    c.enabled && (!c.needs_session || app.active_session_id().is_some())
+    c.enabled && (!c.needs_session || app.active_session_id().is_some() || accepts_draft(app, c.id))
 }
 
 /// Outcome of dispatching a plugin command or slash command.
