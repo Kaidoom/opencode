@@ -162,7 +162,7 @@ fn is_command_offered(app: &App, id: &str) -> bool {
         for c in &p.half.contribs.borrow().commands {
             if c.key != id { continue; }
             #[cfg(target_arch = "wasm32")] { owned_by_listed = true; }
-            if c.spec.requires_session == Some(true) && !has_session { continue; }
+            if c.spec.requires_session == Some(true) && !has_session && !accepts_draft(app, c.key) { continue; }
             match (c.f("enabled"), p.tier == Tier::Bundled && matches!(p.life, Life::Dormant)) {
                 (None, false) => if c.spec.enabled != Some(false) { return true; },
                 (f, _) => candidates.push((i, c.key, c.spec.enabled, f.cloned())),
@@ -726,7 +726,7 @@ pub fn slash_commands(app: &App) -> Vec<SlashCommand> {
         let contribs = p.half.contribs.borrow();
         for c in &contribs.commands {
             let Some(sl) = &c.spec.slash else { continue };
-            if c.spec.requires_session == Some(true) && !has_session { continue; }
+            if c.spec.requires_session == Some(true) && !has_session && !accepts_draft(app, c.key) { continue; }
             let enabled_fn = c.f("enabled");
             if enabled_fn.is_none() && c.spec.enabled == Some(false) && !dormant_bundled { continue; }
             candidates.push(SlashCandidate {
