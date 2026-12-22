@@ -52,6 +52,7 @@ let requests: LLMRequest[] = []
 /** Runs before a request's response streams; tests hold it back to keep a background summary in flight. */
 let beforeResponse: Effect.Effect<void> = Effect.void
 let reject: ((request: LLMRequest) => boolean) | undefined
+let truncate: ((request: LLMRequest) => boolean) | undefined
 const model = languageModel({
   id: "summary-model",
   provider: "test",
@@ -77,13 +78,14 @@ const client = TestAI.layer({
         }),
       )
     }
+    const partial = truncate?.(request)
     return Stream.fromEffect(beforeResponse).pipe(
       Stream.drain,
       Stream.concat(
         Stream.make(
-          StreamEvent.textDelta({ id: "summary", text: "## Objective\n- manual summary" }),
+          StreamEvent.textDelta({ id: "summary", text: partial ? "unfinished" : "## Objective\n- manual summary" }),
           StreamEvent.finish({
-            reason: "stop",
+            reason: partial ? "length" : "stop",
             usage: {
               inputTokens: 15,
               outputTokens: 6,
@@ -1263,6 +1265,39 @@ it.effect("summary cache prefix still flattens genuinely oversized measured inpu
     expect(requests[0].tools).toEqual([])
     expect(requests[0].messages).toHaveLength(2)
     expect(JSON.stringify(requests[0].messages[0])).toContain("characters omitted")
+  }),
+)
+
+it.effect("a truncated summary retries with a smaller transcript and completes", () =>
+  Effect.gen(function* () {
+    const fixture = yield* summaryFixture([textUser(tokenText(summaryInput)), measured("Last turn", summaryInput)])
+    truncate = () => requests.length === 1
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        truncate = undefined
+      }),
+    )
+    expect(yield* fixture.run()).toEqual({ status: "completed" })
+    expect(requests).toHaveLength(2)
+    expect(requests[1].tools).toEqual([])
+    const transcript = JSON.stringify(requests[1].messages)
+    expect(transcript.length).toBeLessThan(JSON.stringify(requests[0].messages).length)
+    expect(transcript).not.toContain("unfinished")
+  }),
+)
+
+it.effect("repeated length stops terminate without accepting partial summaries", () =>
+  Effect.gen(function* () {
+    const fixture = yield* summaryFixture([textUser(tokenText(summaryInput)), measured("Last turn", summaryInput)])
+    truncate = () => true
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        truncate = undefined
+      }),
+    )
+    expect(yield* fixture.run()).toMatchObject({ status: "failed", error: { type: "compaction.failed" } })
+    expect(requests.length).toBeGreaterThan(1)
+    expect(requests.length).toBeLessThanOrEqual(5)
   }),
 )
 

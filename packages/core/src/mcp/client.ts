@@ -1,6 +1,7 @@
 export * as McpClient from "./client.js"
 
 import { pathToFileURL } from "node:url"
+import { unrealCapture } from "./unreal.js"
 import {
   type AuthProvider,
   Client,
@@ -1010,7 +1011,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
           ),
           Effect.mapError(failure),
           Effect.tapError((error) => Effect.logWarning("failed to call MCP tool", { server, error: error.message })),
-          Effect.map(toCallToolResult),
+          Effect.map((result) => toCallToolResult(unrealCapture(input.name, input.args, result))),
         )
       },
       onClose: (callback) => {

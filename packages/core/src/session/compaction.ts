@@ -121,6 +121,7 @@ type Result = {
 
 type Failure = {
   readonly error: SessionError.Error
+  readonly truncated?: boolean
 }
 
 type Prepared = Effect.Success<ReturnType<SessionModelRequest.Interface["compaction"]>>
@@ -774,8 +775,8 @@ export const layer = Layer.effect(
      * each shortening the transcript again from scratch, and a rejection after those gives up. A "payload too large"
      * rejection is about bytes, which inline media almost always accounts for, so one on the unchanged request resends
      * it as text, which carries no media, without counting; one on text counts as "too long". Other provider errors
-     * resend the same request under the session's retry policy. A `Failure` from `send` is a reply that cannot be
-     * used, and is never retried.
+     * resend the same request under the session's retry policy. A length stop also needs a smaller transcript:
+     * a local server can accept the prompt and reach its context limit while writing the summary.
      */
     const deliver = Effect.fnUntraced(function* (
       trigger: Trigger,
@@ -833,7 +834,16 @@ export const layer = Layer.effect(
         const attempt = yield* Effect.result(send(request, size))
         if (Result.isSuccess(attempt)) return attempt.success
         const cause = attempt.failure
-        if (!(cause instanceof AIError)) return yield* Effect.fail(cause)
+        if (!(cause instanceof AIError)) {
+          const step = SHRINK_STEPS[rejections]
+          if (!cause.truncated || step === undefined) return yield* Effect.fail(cause)
+          const estimate = estimateRequest(request)
+          rejected ??= size ? total(size) : estimate
+          target = Math.floor(Math.min(rejected * step, estimate * SHRINK_STEPS[0], target))
+          asText = true
+          rejections++
+          continue
+        }
         const error = toSessionError(cause)
         const tooLarge = cause.reason._tag === "PayloadTooLarge"
 
@@ -993,9 +1003,12 @@ export const layer = Layer.effect(
                       }),
                     )
                   case "length":
-                    return unusable({
-                      type: "compaction.failed",
-                      message: "Compaction summary reached the output token limit",
+                    return Effect.fail<Failure>({
+                      truncated: true,
+                      error: {
+                        type: "compaction.failed",
+                        message: "Compaction summary reached the output token limit",
+                      },
                     })
                   case "content-filter":
                     return unusable(contentFilterError("Compaction summary was blocked by the provider", event.detail))
