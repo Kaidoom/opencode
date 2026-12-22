@@ -93,6 +93,13 @@ type ParkedNavVisit<'a> = dyn FnMut(
         (u64, u64),
     ) + 'a;
 
+type ParkedVisit<'a> = dyn FnMut(
+        &peer::Link,
+        &crate::session_pages::State,
+        &PickerCatalog,
+        &crate::inbox_model::Branches,
+    ) + 'a;
+
 /// Reads a parked server's `sessions` and `running` without swapping checkouts or subscribing.
 #[inline]
 pub(crate) fn with_parked_session_data<R>(
@@ -400,6 +407,7 @@ impl Checkout {
     }
 
     /// Visits every parked server's `(store, pages, pickers, branches)` without swapping or subscribing.
+    #[inline]
     pub(crate) fn for_each_parked(
         &self,
         mut f: impl FnMut(
@@ -409,6 +417,11 @@ impl Checkout {
             &crate::inbox_model::Branches,
         ),
     ) {
+        self.for_each_parked_dyn(&mut f);
+    }
+
+    #[inline(never)]
+    fn for_each_parked_dyn(&self, f: &mut ParkedVisit<'_>) {
         for (_, _, half) in &self.slot.parked {
             let data = desktop(half.data.as_ref());
             f(
@@ -495,29 +508,46 @@ impl Checkout {
     }
 
     /// Whether any parked server currently has running sessions, queued steering/compaction inbox
-    /// work, or in-flight requests (untracked, zero checkout swaps).
+    /// work, or pending human permission/form prompts in `requests` (untracked, zero checkout
+    /// swaps). Browser RPC dormancy keeps counting pending prompts for safety.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn has_parked_active_work(&self) -> bool {
-        self.has_parked_active_work_where(|_, _| true)
+        self.has_parked_work_where(|_, _| true, true)
     }
 
-    /// Whether any parked server matching `include` currently has running sessions, queued
-    /// steering/compaction inbox work, or in-flight requests (untracked, zero checkout swaps).
+    /// Whether any parked server matching `include` currently has unblocked running sessions or
+    /// queued steering/compaction inbox work for keep-awake (untracked, zero checkout swaps).
+    /// Excludes pending human permission/form prompts in `requests` and sessions blocked on them.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn has_parked_active_work_where(
+    pub(crate) fn has_parked_keep_awake_work_where(
+        &self,
+        include: impl FnMut(&ServerKey, &Source) -> bool,
+    ) -> bool {
+        self.has_parked_work_where(include, false)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn has_parked_work_where(
         &self,
         mut include: impl FnMut(&ServerKey, &Source) -> bool,
+        include_requests: bool,
     ) -> bool {
         self.slot.parked.iter().any(|(key, _, half)| {
             let data = desktop(half.data.as_ref());
             include(key, Tracked::untracked(&data.source))
                 && Tracked::untracked(&data.store)
                     .with_browser_rpc_data(|_, running, inboxes, _, requests| {
-                        !running.is_empty()
-                            || !requests.is_empty()
-                            || inboxes
-                                .values()
-                                .any(|i| i.steering().next().is_some() || i.compaction.is_some())
+                        if include_requests {
+                            !running.is_empty()
+                                || !requests.is_empty()
+                                || inboxes
+                                    .values()
+                                    .any(|i| i.steering().next().is_some() || i.compaction.is_some())
+                        } else {
+                            crate::keep_awake::has_unblocked_session_work(
+                                running, inboxes, requests,
+                            )
+                        }
                     })
                     .unwrap_or(false)
         })

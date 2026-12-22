@@ -4,6 +4,7 @@
 
 pub mod attachments;
 mod field_menu;
+mod pills;
 mod view;
 pub use opencode_runtime::composer_mode as mode;
 pub use opencode_ui::prompt_history as history;
@@ -519,8 +520,6 @@ pub trait ComposerHost: TimelineHost {
     /// The upload card's cancel.
     fn composer_cancel_upload(&mut self, _id: &str) {}
     fn composer_quote_chips(&self, _p: &Pal) -> Vec<El> { Vec::new() }
-    fn composer_secret_chips(&self, _p: &Pal) -> Vec<El> { Vec::new() }
-    fn composer_secret_editor(&self, _p: &Pal) -> Option<El> { None }
     fn composer_has_extra_payload(&self) -> bool { false }
 
     /// The key of the suggestion row the composer's popover highlights (`@`, `/`), which the

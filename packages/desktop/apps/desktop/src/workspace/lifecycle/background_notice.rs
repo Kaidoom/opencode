@@ -15,9 +15,8 @@ use opencode_kernel::{OverlayRegistration, Slot};
 use opencode_ui::palette::{Elevate as _, Pal, kit};
 #[cfg(not(target_arch = "wasm32"))]
 use opencode_ui::widgets::{self, DialogSize, Fit, dialog_window, sized};
-use rune::Tx;
 #[cfg(not(target_arch = "wasm32"))]
-use rune::{Cx, El, Key, KeyEvent, TextStyle, col, row, spacer, text};
+use rune::{Cx, El, Key, KeyEvent, TextStyle, Tx, col, row, spacer, text};
 #[cfg(not(target_arch = "wasm32"))]
 use rune_kit::ButtonVariant;
 
@@ -140,13 +139,6 @@ pub fn relaunch(tx: &mut Tx) {
         tx.quit();
         return;
     }
-    tx.relaunch();
-}
-
-/// Restarts the app on `wasm32`, where no native background service or staged updater exists.
-#[cfg(target_arch = "wasm32")]
-#[inline]
-pub fn relaunch(tx: &mut Tx) {
     tx.relaunch();
 }
 
@@ -348,9 +340,19 @@ impl Feature<App> for BackgroundNoticeFeature {
         );
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(rune_wasm_split)))]
     #[inline]
-    fn register(&self, _builder: &mut KernelBuilder<App>) {}
+    fn register(&self, _builder: &mut KernelBuilder<App>) {
+        crate::session::pages::cold_pack::install_eager();
+    }
+
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    #[inline]
+    fn register(&self, builder: &mut KernelBuilder<App>) {
+        // Hosted here because `BackgroundNoticeFeature` is registered unconditionally on `wasm32`
+        // in `kernel.rs` with no per-frame poll system or `on_close` hook.
+        crate::session::pages::cold_pack::split::register(builder);
+    }
 }
 
 /// Shows the notice directly for --scene background-notice visual and interactive verification.
