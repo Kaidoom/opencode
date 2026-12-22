@@ -3,7 +3,6 @@
 
 use super::{Event, Held, Place};
 use crate::servers::runtime;
-use crate::session::composer::secrets;
 use crate::{App, Route};
 use rune::Tx;
 
@@ -28,7 +27,6 @@ impl App {
         let id = opencode_kit::client::session_id();
         let server = runtime::active(self).clone();
         crate::windows::peer::watch_session(self, &id);
-        let scope = secrets::scope_key(self);
         let draft = self.prepare_start(&id, directory, tx);
 
         // Keep the live editor, including its selection, undo history and attachments.
@@ -39,8 +37,6 @@ impl App {
         }
         restore.shown = Some(id.clone());
         restore.set_draft_owner(id.clone(), server.clone());
-        let attached = secrets::take_attached_for(self, &scope);
-        secrets::restore_for(self, secrets::session_scope_key(&server, &id), attached);
 
         let now = *self.clock;
         let effects = self.queue.starts.step(&id, Event::Begin {
@@ -50,15 +46,6 @@ impl App {
         self.pages.mark_exhausted(&id);
         self.start_effects(&id, effects, tx);
         true
-    }
-
-    pub(super) fn restore_terminal_draft(&mut self, session: &str, draft: &str) {
-        let server = runtime::active(self);
-        let from = secrets::session_scope_key(server, session);
-        let to = format!("draft:{}\0{draft}", server.as_str());
-        let attached = secrets::take_attached_for(self, &from);
-        secrets::restore_for(self, to, attached);
-        self.promote_draft_blobs(session, draft);
     }
 
     pub(super) fn create_from_draft(&mut self, id: &str, directory: String, held: Option<Held>) {

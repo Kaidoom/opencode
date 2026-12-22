@@ -619,7 +619,7 @@ impl App {
         self.demote_session(&active_srv, session, &draft, &directory);
         self.forget_history(|_, id| id == session);
         if held.is_none() {
-            self.restore_terminal_draft(session, &draft);
+            self.promote_draft_blobs(session, &draft);
         }
         let follow_up = Some(self.capture_draft(session)).filter(|d| !d.is_empty());
         self.kernel.slots.get_mut(&crate::restore::RESTORE).clear_draft_memory(session);
