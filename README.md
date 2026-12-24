@@ -1,6 +1,6 @@
 # Fedlab for OpenCode Desktop
 
-Fedlab 1.6.2 is a Rune 2.6 plugin for this Fedora desktop. It runs an OpenCode server inside a rootless Fedora container. The GUI, model servers and shared web workers stay where they already run.
+Fedlab 1.7.0 is a Rune 2.6 plugin for this Fedora desktop. It runs an OpenCode server inside a rootless Fedora container. The GUI, model servers and shared web workers stay where they already run.
 
 ## Source and prerequisites
 
@@ -26,6 +26,12 @@ OpenCode remembers the server for each tab. **+** inherits the active tab's serv
 4. Select the desktop or flap model in the composer. Load the model with `llama-local` or `llama-chat` before sending a prompt. Fedlab does not start or stop inference. At connection it prefers the loaded desktop model, followed by the loaded flap model. It reads the active model IDs on connection. Reconnect to discover a newly introduced alias.
 
 The label moves to the session header once you send a message. It appears only when the draft or session and the active server identify the same ready Fedlab lab. Desktop and unrelated remote sessions have no label. A sandbox with a writable desktop folder can still modify that folder.
+
+## Unreal Benchmark
+
+Fedlab detects `~/Applications/LocalModels/sandbox/unreal-benchmark-tools/preferences.json`. The launcher and its sibling `unreal-benchmark` Git project are separate dependencies. Close other editors and choose **Unreal Benchmark > Start**. Wait for the editor, map and MCP checks, then select **Open**. The model uses the trial's own `/work`, project instructions, UE5 MCP and optional headless Blender. The desktop MCP entries are independent. Set `blender.enabled` and `blender.device` in the preferences file before starting.
+
+This profile has fixed private storage and no direct network. For an editor restart, stop PIE, save edits and follow the clean shutdown and project-only build procedure before running `ue-start`. Export anything worth keeping outside the lab before disposal. **Stop, Reset and quitting OpenCode delete the entire trial, including unsaved work.** A transient user service finishes cleanup if the desktop exits. It attempts a normal shutdown and can force removal of the trial's own containers. Reset waits for cleanup to finish. See the launcher README for recovery after a system interruption.
 
 ## Archive a conversation
 
@@ -131,6 +137,8 @@ python3 tests/permissions.py     # Test access decisions in fresh disposable lab
 python3 tests/smoke.py           # Check server authentication, endpoints and MCP discovery
 python3 tests/smoke.py --model   # Ask the selected model to create a marker in the disposable lab
 python3 tests/lifecycle.py       # Check mount and reconnect in dedicated scratch labs
+python3 tests/unreal_cleanup.py  # Check ownership and timeout handling offline
+python3 tests/unreal_trial.py --dirty --quit  # Start, dirty and discard a real UE and Blender trial
 python3 tests/agents.py          # Test instructions and snapshot capture with simulated replies
 python3 tests/tools.py           # Test loaded Qwen4 on flap and a local Playwright page
 ```

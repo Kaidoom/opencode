@@ -19,6 +19,7 @@ TOOLS = HOME / ".local/lib/llama-tools"
 sys.path[:0] = [str(HERE), str(TOOLS)]
 import policy
 import projects
+import unreal
 from bridge import Bridge, Namespace, CLI, CONFIG
 
 PODMAN = "/usr/bin/podman"
@@ -52,6 +53,8 @@ def agents_text(profile):
 
 def profiles():
     for key in policy.sandbox_config("local")[2]:
+        if key == unreal.KEY:
+            continue
         web = policy.defaults("local", key)
         if not web["sandbox"]:
             continue
@@ -69,6 +72,8 @@ def profiles():
             image=box["image"],
             opencode_agents=box["opencode_agents"]["mode"],
         )
+    if (unreal.ROOT / "preferences.json").is_file():
+        yield unreal.profile()
 
 
 def protect(path):
@@ -145,7 +150,9 @@ def prepare(key, network=None, directory=None):
 
 
 def emit(**fields):
-    print(json.dumps(fields, separators=(",", ":")), flush=True)
+    # The desktop can close its output reader before the managed trial finishes disposal.
+    with suppress(BrokenPipeError):
+        print(json.dumps(fields, separators=(",", ":")), flush=True)
 
 
 async def send_boot(proc, bridge, config, persistent, agents):
@@ -186,10 +193,30 @@ async def serve(args):
         fcntl.flock(lock, fcntl.LOCK_NB | fcntl.LOCK_EX)
     except BlockingIOError:
         raise ValueError("This sandbox is already connected to Rune.") from None
-    agents = agents_text(args.profile)
-    permissions = policy.runtime("local", args.profile).get("opencode_permissions", [])
-    with redirect_stdout(sys.stderr):
-        name, path, persistent, cmd = prepare(args.profile, args.network, args.directory)
+    trial = None
+    try:
+        if profile.get("managed"):
+            if args.network or args.directory:
+                raise ValueError("The Unreal trial uses a private project and no direct network.")
+            trial = unreal.Trial()
+            await trial.start(emit, quit_event)
+        if not quit_event.is_set():
+            await run_guest(args, quit_event, trial)
+    finally:
+        if trial:
+            await aio.to_thread(trial.stop)
+        lock.close()
+
+
+async def run_guest(args, quit_event, trial):
+    agents = None if trial else agents_text(args.profile)
+    permissions = policy.runtime("local", None if trial else args.profile).get("opencode_permissions", [])
+    if trial:
+        name, path, persistent = unreal.KEY, "/work", False
+        cmd = ["exec", "-i", "--workdir", path, trial.cid]
+    else:
+        with redirect_stdout(sys.stderr):
+            name, path, persistent, cmd = prepare(args.profile, args.network, args.directory)
     lease = projects.opencode_lock(cmd[-1]) if persistent else None
     proc = await aio.create_subprocess_exec(
         PODMAN,
@@ -218,11 +245,13 @@ async def serve(args):
             if await proc.stdout.readline() != b"bootstrap\n":
                 await aio.sleep(0.1)
                 raise ValueError("Cannot enter Fedora. " + "".join(errors)[:300])
-            info = projects.container_info(cmd[-1] if persistent else name)
+            info = projects.container_info(cmd[-1] if persistent or trial else name)
             if info["Name"].lstrip("/") != name or not info["State"]["Running"]:
                 raise ValueError("Unexpected lab identity")
             bridge = Bridge(Namespace(info["State"]["Pid"]), permission_overrides=permissions)
             config = await bridge.start()
+            if trial:
+                await trial.configure(bridge, config)
             await send_boot(proc, bridge, config, persistent, agents)
             while line := await proc.stdout.readline():
                 try:
@@ -234,6 +263,8 @@ async def serve(args):
             else:
                 raise RuntimeError("OpenCode stopped before reporting its URL")
             url = await bridge.endpoint(entry)
+            if trial:
+                await trial.check_connections(bridge, url)
             emit(
                 event="ready",
                 url=url,
@@ -264,7 +295,6 @@ async def serve(args):
         await aio.gather(err, *tasks, return_exceptions=True)
         if lease:
             lease.close()
-        lock.close()
 
 
 def main():
@@ -273,7 +303,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(required=True, dest="action")
     sub.add_parser("list")
+    sub.add_parser("discard-unreal")
     cmd = sub.add_parser("serve")
+    cmd.add_argument("--managed-worker", action="store_true", help=argparse.SUPPRESS)
     cmd.add_argument("profile")
     cmd.add_argument("--expect-mode", choices=("temp", "persistent"))
     cmd.add_argument("--network", action=argparse.BooleanOptionalAction, default=None)
@@ -283,6 +315,20 @@ def main():
     args = parser.parse_args()
     if args.action == "list":
         emit(profiles=list(profiles()))
+    elif args.action == "discard-unreal":
+        with (RUNTIME / (unreal.KEY + ".lock")).open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("Disconnect the active Unreal lab in OpenCode first.") from None
+            unreal.retry_cleanup()
+    elif args.profile == unreal.KEY and not args.managed_worker:
+        # Keep the worker alive through desktop teardown. Its input pipe still signals quit.
+        os.execv("/usr/bin/systemd-run", [
+            "systemd-run", "--user", "--quiet", "--wait", "--collect", "--pipe",
+            "--setenv=WAYLAND_DISPLAY=" + os.environ.get("WAYLAND_DISPLAY", "wayland-0"),
+            sys.executable, "-I", str(HERE / "helper.py"), *sys.argv[1:], "--managed-worker",
+        ])
     else:
         aio.run(serve(args))
 

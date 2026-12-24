@@ -114,16 +114,16 @@ module.exports = plugin.defineWindow(ctx => {
         const busy = lab.stopping || starting;
         const network = busy || running ? lab.network : overrides.has(id) ? overrides.get(id) : p.network;
         const folder = folders.has(id) ? folders.get(id) : p.directory;
-        const meta = p.kind + " · " + (folder ? folder + " (" + p.access + ")" :
+        const meta = p.managed ? "Fresh UE5 project · /work" : p.kind + " · " + (folder ? folder + " (" + p.access + ")" :
             p.lab ? p.lab + " · /work" : "Fresh /work from " + p.image);
-        const status = lab.stopping ? lab.note : starting ? "Starting Fedora…" :
+        const status = lab.stopping ? lab.note : starting ? (lab.note || "Starting Fedora…") :
             lab.state === "failed" ? lab.note : running ? lab.note + " · " + (lab.directory || lab.path) : meta;
         const controls = [];
         const button = (label, action, variant, disabled, help = undefined) => ui.button({
             key: id + "-" + label, text: label, onPress: action, variant, size: "small", disabled: !!disabled, help,
             w: label === "Start" || label === "Open" ? 56 : undefined,
         });
-        if (!busy && !running) {
+        if (!busy && !running && !p.managed) {
             controls.push(button("Mount…", () => task.spawn(async () => {
                 try {
                     const chosen = await Workspace.PickDirectoryAsync({ title: "Share a desktop folder with Fedora" });

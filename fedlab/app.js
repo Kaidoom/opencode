@@ -132,11 +132,15 @@ module.exports = plugin.defineApp(ctx => {
         lab.proc = child;
         publish();
         child.Output.Connect((stream, line) => {
-            if (child !== lab.proc || stream !== "stdout" || lab.stopping) return;
+            if (child !== lab.proc || stream !== "stdout") return;
             let packet;
             try { packet = JSON.parse(line); } catch { return; }
-            if (packet.event === "error") {
+            if (lab.stopping && packet.event !== "error") return;
+            if (packet.event === "progress" && lab.state === "starting") {
+                lab.note = packet.message;
+            } else if (packet.event === "error") {
                 lab.note = packet.message || "Could not open this lab";
+                if (lab.stopping && lab.profile.managed) lab.stopError = lab.note;
             } else if (packet.event === "ready" && /^http:\/\/127\.0\.0\.1:[0-9]+$/.test(packet.url) && packet.password) {
                 // A mounted project has different sessions from the profile's saved /work.
                 if (!lab.profile.temporary && lab.directory) lab.serverId = "mount-" + packet.container;
@@ -158,6 +162,13 @@ module.exports = plugin.defineApp(ctx => {
             lab.stopping = false;
             lab.resetting = false;
             // Only reuse the Podman name after the old helper has finished cleanup.
+            if (lab.stopError) {
+                lab.state = "failed";
+                lab.note = lab.stopError;
+                lab.stopError = "";
+                publish();
+                return;
+            }
             if (restart) {
                 if (exit.code === 0 && !exit.killed && !exit.timedOut) {
                     start(id, lab.network, lab.directory);

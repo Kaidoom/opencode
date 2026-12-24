@@ -1,7 +1,7 @@
 id = "fedlab"
 name = "Fedlab"
 description = "Run OpenCode in a Fedora lab and select it under Settings > Servers"
-version = "1.6.2"
+version = "1.7.0"
 contract = "1.21"
 entry = "init.js"
 app = "app.js"

@@ -27,7 +27,7 @@ def put(target, content):
 
 def main():
     os.umask(0o077)
-    for name in ["bridge.py", "sockets_in_lab.py", "guest.py", "helper.py"]:
+    for name in ["bridge.py", "sockets_in_lab.py", "guest.py", "unreal.py", "helper.py"]:
         content = (ROOT / name).read_bytes()
         compile(content, name, "exec")
         put(LIB / name, content)
