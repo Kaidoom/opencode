@@ -1,6 +1,6 @@
-# Inference for OpenCode Desktop
+# Inference for OpenCode Desktop and Terminal
 
-A standalone Rune plugin for monitoring llama.cpp and Basalt from the session header. It uses the OpenCode 2.6.0 Psychoscript contract (1.21). There is no build step, package manager or third-party telemetry dependency.
+Monitor llama.cpp and Basalt in the Rune desktop session header or above the interactive OpenCode terminal prompt. Both plugins share the same backend adapters and token accounting. Each can be installed independently, with no third-party telemetry dependencies.
 
 ## Install on Linux
 
@@ -11,7 +11,23 @@ git clone --single-branch --branch codex/inference-plugin https://github.com/Kai
 cd opencode-inference
 ```
 
-Copy the `inference` directory into the stable Rune plugin directory under `$XDG_DATA_HOME`. With the default data directory, install from this repository with the following commands.
+### Interactive terminal
+
+Run the following from the plugin checkout with Bun on your PATH. Bun bundles the shared JavaScript for the terminal plugin loader. The installer uses no package downloads.
+
+```sh
+./install-tui.sh
+```
+
+OpenCode discovers `kaidev-inference/tui.tsx` in `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins`. Start an interactive `opencode` session with a local model. The status line shows phase, speed, cumulative turn tokens and elapsed time. Click it or enter `/inference` for turn, chat and server statistics. Scroll with the arrow keys or mouse and press Esc to close. The meter leaves non-interactive `opencode run` output unchanged.
+
+The terminal follows the selected provider's loopback address, detects the backend automatically and polls every 500 ms during active turns. It rejects redirects and sends no credentials. It stops polling while idle or when you leave the session. Live server samples are temporary. Recorded turn totals survive reopening, and opening the details loads older history as needed. Desktop display preferences apply only to Rune.
+
+Run the installer again after updating the checkout. To uninstall, move the `kaidev-inference` folder out of the plugins directory. No entry in `opencode.json` is required. Tested with interactive OpenCode 2.5.0 and 2.6.7.
+
+### Rune desktop
+
+The desktop plugin uses OpenCode's Psychoscript contract 1.21 and needs no build step. Copy the `inference` directory into the stable Rune plugin directory under `$XDG_DATA_HOME`. With the default data directory, install from this repository with the following commands.
 
 ```sh
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode.stable/plugins/inference"
@@ -21,7 +37,7 @@ install -m 644 inference/*.js inference/plugin.toml "$dest/"
 
 When Rune asks to enable **Inference**, review the network permission and choose **Enable**. A changed plugin needs approval again. To try the source directly, launch Rune with `--plugin-dir /absolute/path/to/inference` for a development session. A desktop built on the old Electron GUI API uses a different plugin format.
 
-## Settings and interpretation
+## Desktop settings and shared metrics
 
 Open a local session or a Fedora lab through Fedlab. Click the widget next to the context indicator or open **Settings → Inference**. Auto detects the backend by the response schema at every refresh. A fixed backend displays a mismatch if the server changes. The active interval defaults to 500 ms. The app half shares polling across windows, slows to at least four seconds while idle and backs off for failures.
 
@@ -30,14 +46,14 @@ Open a local session or a Fedora lab through Fedlab. Click the widget next to th
 - **Generated tokens** counts assistant output and reasoning. **Compaction tokens** counts the summary output and reasoning separately. **Inference requests** counts assistant steps, with successful **Compactions** listed separately. The ↻ counter is for the entire chat. A trailing + means a summary had no recorded usage, so only the known subtotal is shown.
 - During a request, **≈** marks a provisional total using the current server counter. Both backends lack session IDs. If multiple slots or windows are active, the meter holds its last count. OpenCode's recorded usage replaces the provisional count when each request finishes, so the total can correct in either direction. A short request can finish between polls.
 - Elapsed includes reasoning, tools and compaction. Generation and average decode speed use timed assistant streams only. Tool wall time counts overlapping calls once. The last observed server sample is separate from the cumulative turn total.
-- Basalt reports its live `tok_s` directly. llama.cpp decode estimates use differences in the actual decoded counter and Rune's monotonic task clock. Counter decreases and changes of task, backend or model break the sample window. No speed uses character counts.
+- Basalt reports its live `tok_s` directly. llama.cpp decode estimates use differences in the actual decoded counter and the host's monotonic clock. Counter decreases and changes of task, backend or model break the sample window. No speed uses character counts.
 - **≈** marks a calculation. **–** marks unavailable data. Sampled peak and average depend on refresh frequency. Draft ratios use the observed slot counters. They may differ from the final response's speculative statistics.
 
 ## Chat totals and compactions
 
 **This chat → Total generated tokens** adds up the same output and reasoning as **This turn** across every turn and completed compaction summary in the selected chat. The current turn contributes once, including its provisional count while streaming. Input, cache reads, tool results, failed summaries, and background generation such as automatic titles are excluded. OpenCode's broader session usage can therefore be higher.
 
-Hovering loads any older pages needed to complete the count. The plugin keeps a subtotal while the chat is open and discards message content. **–** means the full history is still loading or unavailable. Hover again to retry after a failed page. **+** marks a known subtotal when a saved record lacks usage. Toggle the row independently under **Settings → Inference → Visible metrics**. The header still shows just the current turn.
+Hovering in Rune or opening `/inference` in the terminal loads any older pages needed to complete the count. The plugin keeps a subtotal while the chat is open and discards message content. **–** means the full history is still loading or unavailable. Hover again to retry after a failed page. **+** marks a known subtotal when a saved record lacks usage. Toggle the row independently under **Settings → Inference → Visible metrics**. The header still shows just the current turn.
 
 **↻** counts completed compactions in the open chat. **Compacting** appears while OpenCode is shortening the conversation. Failed attempts do not increase the counter. Hover over the meter to see the automatic and manual counts, the age of the last successful compaction, the automatic trigger and estimated tokens remaining. Hide the counter and its details under **Settings > Inference > Visible metrics > Chat compactions and estimated tokens remaining**.
 
@@ -57,7 +73,7 @@ After updating the files, open **Settings > Extensions > Plugins** and reload **
 
 ## Network and privacy
 
-The manifest requests only `network`. Automatic discovery accepts HTTP(S) loopback URLs for the selected local provider. A manual override accepts local and private network IP addresses. Apply a blank override to restore automatic discovery. Trailing `/v1` is removed and `/slots` is appended if needed. The reader may query `/v1/models` on the same host if the slot lacks a model name.
+The Rune manifest requests only `network`. Automatic discovery accepts HTTP(S) loopback URLs for the selected local provider. A manual override accepts local and private network IP addresses. Apply a blank override to restore automatic discovery. Trailing `/v1` is removed and `/slots` is appended if needed. The reader may query `/v1/models` on the same host if the slot lacks a model name.
 
 Only use a trusted endpoint. Rune 2.6.0's HTTP API controls redirects internally and exposes no per-request redirect setting. The plugin supplies no provider headers, credentials or cookies. It discards slot prompt and generated text, retains only projected metrics and model identifiers, and persists only display settings. Stored OpenCode session timings are read using the host's own server API. A server requiring authentication for its telemetry must provide a locally accessible, credential-free telemetry route.
 

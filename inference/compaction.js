@@ -176,4 +176,4 @@ function track(services, session, changed, documents) {
     return { state, event, hover, dispose };
 }
 
-module.exports = { track, ceiling };
+module.exports = { track, ceiling, settings, stepSize, estimate };
