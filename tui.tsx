@@ -52,9 +52,12 @@ function setup(ctx: Plugin.Context) {
         current()?.context();
         ctx.ui.dialog.show(() => {
             const dimensions = useTerminalDimensions();
+            const [ageAt, setAgeAt] = createSignal(Date.now());
+            const timer = setInterval(() => setAgeAt(Date.now()), 1000);
+            onCleanup(() => clearInterval(timer));
             const report = createMemo(() => {
                 const item = reading();
-                return item && details(item.state, item.timing, item.at);
+                return item && details(item.state, item.timing, Math.max(item.at, ageAt()));
             });
             return (
                 <box paddingLeft={2} paddingRight={2} gap={1}>
@@ -96,7 +99,7 @@ function setup(ctx: Plugin.Context) {
             return <Show when={data()}>{s =>
                 <text wrapMode="none" truncate flexShrink={1} fg={s().done ? ctx.theme.text.muted : ctx.theme.text.base}
                     onMouseUp={open}>
-                    {s().live ? "Server · " : ""}{s().label} · {s().speed} · {s().total} tokens · {s().elapsed}
+                    {s().live ? "Server · " : ""}{s().label} · {s().speed} · {s().total} tokens · Active {s().active}
                 </text>
             }</Show>;
         },

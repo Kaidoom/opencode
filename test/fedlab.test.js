@@ -61,6 +61,7 @@ function header(request = () => ({ ok: false })) {
         if (!events.has(type)) events.set(type, signal());
         return events.get(type);
     };
+    let now = 1000000;
     const services = {
         Server: {
             IsLocal: () => selected?.serverId === "local", Connected: signal(), OnEvent: on,
@@ -69,13 +70,14 @@ function header(request = () => ({ ok: false })) {
                 return request(url, options, method);
             },
         },
-        System: { Now: () => 1000000, RandomId: () => "one" },
+        System: { Now: () => now, RandomId: () => "one" },
         Sessions: { Routed: () => selected, RoutedChanged: routed, Changed: signal() },
         Contracts: { Use: () => live }, Store: { Value: () => ({ Get: () => prefs, Changed: preferenceChanged }) },
     };
     read(name)({ services, CreateSignal: signal, Disposing: signal(), AddSlot: value => { slot = value; } });
     return {
         polls, paths, prefs,
+        at(ms) { now = ms; },
         hover() { this.render(); hover({ entered: true }); },
         hide(hidden) { prefs.hidden = hidden; preferenceChanged.Fire(); },
         event(type, data, serverId = selected.serverId) {
@@ -268,8 +270,9 @@ test("a missing history endpoint leaves an unknown count, never a false zero", a
     assert.match(display(win), /↻ –.*Until compaction","–/);
 });
 
-test("elapsed time uses the same whole units in the header and tooltip", () => {
+test("the optional turn clock uses the same whole units in the header and tooltip", () => {
     const win = header();
+    win.hide(["chatTime"]);
     win.select(chat);
     for (const [ms, expected] of [
         [0, "0s"], [45000, "45s"], [59999, "59s"], [60000, "1m"], [1739999, "28m"],
@@ -439,6 +442,7 @@ test("chat generation sums prior turns and summaries only, then follows live usa
         if (url.includes("/message")) return response(latest, "older");
         return response({ time: { busy: 55, idle: 90 }, tokens: { output: 9999 } });
     });
+    win.hide(["chatTime"]); // Without an inline clock, the token subtotal remains lazy.
     win.select(chat);
     await flush();
     const reads = () => win.paths.filter(p => p.includes("cursor=older")).length;
@@ -483,8 +487,7 @@ test("older history retries after a failed page and a revert invalidates the sub
     });
     win.select(chat);
     await flush();
-    win.hover();
-    await flush();
+    assert.equal(tries, 1);
     assert.equal(chatTotal(win), "–");
     win.hover();
     await flush();
@@ -513,4 +516,59 @@ test("a late page cannot leak a prior chat's generation into the next server", a
     finish(response([answer(1, 900)]));
     await flush();
     assert.equal(chatTotal(win), "75");
+});
+
+test("session time spans queued prompts, tools, compactions and separate turns, excluding idle gaps", async () => {
+    const user = created => ({ type: "user", time: { created } });
+    const win = header(url => {
+        if (url.includes("type=compaction")) return response([]);
+        if (url.includes("cursor=previous")) return response([user(3000), answer(2000, 1), user(1000)]);
+        if (url.includes("/message")) return response([idle(81000), answer(78000, 5), user(75000),
+            summary(73000, 2), answer(72000, 6), user(71000), idle(51000), answer(41000, 3)], "previous");
+        return response({ time: { busy: 75000, idle: 81000 } });
+    });
+    win.at(101000);
+    win.select(chat);
+    await flush();
+    assert.equal(field(win, "Elapsed"), "10s");
+    assert.equal(field(win, "Active time"), "1:00");
+    assert.equal(field(win, "Since first message"), "1:40");
+    assert.ok(win.render()[0].flat().includes("Active 1:00"));
+    assert.equal(chatTotal(win), "17");
+    win.at(181000);
+    win.hover();
+    assert.equal(field(win, "Active time"), "1:00");
+    assert.equal(field(win, "Since first message"), "3:00");
+    function emit(type, when, more = {}) {
+        win.at(when);
+        win.event("session." + type, { sessionID: chat.id, created: when, assistantMessageID: "a", ...more });
+    }
+    emit("execution.started", 201000);
+    emit("step.started", 202000);
+    emit("step.ended", 204000, { tokens: { output: 7 } });
+    emit("tool.called", 205000, { id: "tool" });
+    emit("execution.started", 210000);
+    emit("tool.success", 211000, { id: "tool" });
+    assert.equal(field(win, "Active time"), "1:10");
+    assert.equal(field(win, "Tool execution"), "≈ 6.0s");
+    assert.equal(chatTotal(win), "24");
+    emit("execution.interrupted", 213000);
+    assert.equal(field(win, "Active time"), "1:12");
+    assert.equal(field(win, "Elapsed"), "12s");
+});
+
+test("hiding the active clock restores the turn clock without hiding chat tokens", async () => {
+    const win = header(url => {
+        if (url.includes("type=compaction")) return response([]);
+        if (url.includes("/message")) return response([idle(3603000), answer(1000, 3)]);
+        return response({ time: { busy: 1000, idle: 3603000 } });
+    });
+    win.at(3603000);
+    win.select(chat);
+    await flush();
+    assert.equal(field(win, "Active time"), "1:00:02");
+    win.hide(["chatTime"]);
+    assert.equal(field(win, "Active time"), undefined);
+    assert.ok(win.render()[0].flat().includes("1h:00m"));
+    assert.equal(chatTotal(win), "3");
 });

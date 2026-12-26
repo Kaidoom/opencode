@@ -19,9 +19,9 @@ Run the following from the plugin checkout with Bun on your PATH. Bun bundles th
 ./install-tui.sh
 ```
 
-OpenCode discovers `kaidev-inference/tui.tsx` in `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins`. Start an interactive `opencode` session with a local model. The status line shows phase, speed, cumulative turn tokens and elapsed time. Click it or enter `/inference` for turn, chat and server statistics. Scroll with the arrow keys or mouse and press Esc to close. The meter leaves non-interactive `opencode run` output unchanged.
+OpenCode discovers `kaidev-inference/tui.tsx` in `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins`. Start an interactive `opencode` session with a local model. The status line shows phase, speed, cumulative turn tokens and active session time. Click it or enter `/inference` for turn, chat and server statistics. Scroll with the arrow keys or mouse and press Esc to close. The meter leaves non-interactive `opencode run` output unchanged.
 
-The terminal follows the selected provider's loopback address, detects the backend automatically and polls every 500 ms during active turns. It rejects redirects and sends no credentials. It stops polling while idle or when you leave the session. Live server samples are temporary. Recorded turn totals survive reopening, and opening the details loads older history as needed. Desktop display preferences apply only to Rune.
+The terminal follows the selected provider's loopback address, detects the backend automatically and polls every 500 ms during active turns. It rejects redirects and sends no credentials. It stops polling while idle or when you leave the session. Live server samples are temporary. Recorded totals and session time survive reopening. Desktop display preferences apply only to Rune.
 
 Run the installer again after updating the checkout. To uninstall, move the `kaidev-inference` folder out of the plugins directory. No entry in `opencode.json` is required. Tested with interactive OpenCode 2.5.0 and 2.6.7.
 
@@ -49,11 +49,19 @@ Open a local session or a Fedora lab through Fedlab. Click the widget next to th
 - Basalt reports its live `tok_s` directly. llama.cpp decode estimates use differences in the actual decoded counter and the host's monotonic clock. Counter decreases and changes of task, backend or model break the sample window. No speed uses character counts.
 - **≈** marks a calculation. **–** marks unavailable data. Sampled peak and average depend on refresh frequency. Draft ratios use the observed slot counters. They may differ from the final response's speculative statistics.
 
+## Session clock
+
+**Active** in the desktop header and terminal counts the time OpenCode spent working in this chat, starting with the first message. The clock includes reasoning, tool calls and compaction. It pauses when OpenCode returns to idle and resumes on the next turn. A follow-up delivered while the agent is busy stays in the same interval. Durations use minutes and seconds, adding hours when needed.
+
+Hover over the desktop meter or run `/inference` to see **This turn → Elapsed**, **This chat → Active time** and **Since first message**. The last value includes idle gaps. The plugin reconstructs past intervals from the first delivered message and the idle marker for each turn. A turn without a prompt uses its first assistant or compaction timestamp. The active clock needs only the session timestamps and stores nothing on disk.
+
+To restore the previous desktop header clock, disable **Active session clock and time since first message** in **Settings → Inference → Visible metrics** and leave **Turn elapsed time** enabled.
+
 ## Chat totals and compactions
 
 **This chat → Total generated tokens** adds up the same output and reasoning as **This turn** across every turn and completed compaction summary in the selected chat. The current turn contributes once, including its provisional count while streaming. Input, cache reads, tool results, failed summaries, and background generation such as automatic titles are excluded. OpenCode's broader session usage can therefore be higher.
 
-Hovering in Rune or opening `/inference` in the terminal loads any older pages needed to complete the count. The plugin keeps a subtotal while the chat is open and discards message content. **–** means the full history is still loading or unavailable. Hover again to retry after a failed page. **+** marks a known subtotal when a saved record lacks usage. Toggle the row independently under **Settings → Inference → Visible metrics**. The header still shows just the current turn.
+The active clock and token counter share one history scan on opening a chat. With the desktop session clock hidden, older pages load on hover. The plugin keeps a subtotal while the chat is open and discards message content. **–** means the full history is still loading or unavailable. Hover again to retry after a failed page. **+** marks a known subtotal when a saved record lacks usage. Toggle the row independently under **Settings → Inference → Visible metrics**. The inline token counter stays scoped to the current turn.
 
 **↻** counts completed compactions in the open chat. **Compacting** appears while OpenCode is shortening the conversation. Failed attempts do not increase the counter. Hover over the meter to see the automatic and manual counts, the age of the last successful compaction, the automatic trigger and estimated tokens remaining. Hide the counter and its details under **Settings > Inference > Visible metrics > Chat compactions and estimated tokens remaining**.
 

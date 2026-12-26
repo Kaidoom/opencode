@@ -5,7 +5,7 @@ function indicator(state, timing, prefs, compact, open, hover, now) {
     const visible = id => !(prefs.hidden || []).includes(id);
     const stats = visible("compaction") && state.compaction?.state;
     const turn = state.turn;
-    const { label, live, speed, total, elapsed } = summary(state, timing);
+    const { label, live, speed, total, elapsed, active } = summary(state, timing);
     const fields = [];
     function field(text, width) {
         fields.push(ui.text(text, {
@@ -17,7 +17,8 @@ function indicator(state, timing, prefs, compact, open, hover, now) {
     else if (live && visible("rate")) field("Server", 48);
     if (visible("rate")) field(speed, 106);
     if (visible("tokens")) field(total + (timing.total === 1 ? " token" : " tokens"), 124);
-    if (visible("elapsed")) field(elapsed, 60);
+    if (visible("chatTime")) field("Active " + active, 104);
+    else if (visible("elapsed")) field(elapsed, 60);
     if (stats) field("↻ " + count(stats.total), 44);
     if (!fields.length) return null;
     const line = children => ui.row({ align: "center", gap: 2 }, children);

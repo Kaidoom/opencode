@@ -2,7 +2,8 @@ const ui = require("@opencode/ui");
 const { slotsURL } = require("./endpoint");
 
 const metrics = {
-    state: "Inference state", rate: "Tokens per second", tokens: "Generated tokens", elapsed: "Elapsed time",
+    state: "Inference state", rate: "Tokens per second", tokens: "Generated tokens", elapsed: "Turn elapsed time",
+    chatTime: "Active session clock and time since first message",
     requests: "Inference requests", model: "Model name", ttft: "Time to first token", prompt: "Prompt processing", context: "Slot context",
     chatTokens: "Total generated tokens in this chat",
     drafts: "Draft acceptance", average: "Average speed", peak: "Peak server speed",

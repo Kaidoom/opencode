@@ -2,7 +2,7 @@ const { resolve } = require("../inference/endpoint");
 const { inspect, period } = require("../inference/reader");
 const { sum } = require("../inference/slots");
 const { ceiling, settings, stepSize, estimate } = require("../inference/compaction");
-const { create, update, ingest, addHistory, measure, mergeLive, preview, taskKey } = require("../inference/turn");
+const { create, update, ingest, addHistory, chatTime, measure, mergeLive, preview, taskKey } = require("../inference/turn");
 
 // Only the selected session owns a poller. One request at a time, no idle timer.
 function poll(url, receive, fetcher = fetch) {
@@ -43,7 +43,7 @@ function record(stats, m) {
 
 // Read newest first, retaining neither messages nor tool content. Once a previous
 // idle boundary is known, repeated reads can reuse everything behind that ID.
-async function history(client, sessionID, running, signal, cached, full = false) {
+async function history(client, sessionID, running, signal, cached) {
     const session = await client.session.get({ sessionID }, { signal });
     if (signal.aborted) return;
     const turn = create(session.time.busy, running);
@@ -70,6 +70,8 @@ async function history(client, sessionID, running, signal, cached, full = false)
             stats.auto += cached.stats.auto;
             stats.manual += cached.stats.manual;
             stats.last ??= cached.stats.last;
+            past.activeMs = cached.activeMs;
+            past.first = cached.first;
             past.total += cached.total;
             past.partial ||= cached.partial;
             used ??= cached.used;
@@ -79,7 +81,6 @@ async function history(client, sessionID, running, signal, cached, full = false)
         if (boundary >= 0) {
             past.through ??= messages[boundary].id;
             addHistory(past, messages, boundary);
-            if (cursor && !full) return { turn, used };
         }
         if (cursor && (!messages.length || seen.has(cursor))) throw new Error("Invalid history cursor");
         seen.add(cursor);
@@ -92,7 +93,7 @@ function monitor(ctx, session, model, changed, startPoll = poll) {
     const abort = new AbortController();
     const running = ctx.data.session.status(id) === "running";
     const state = { id, url: null, turn: create(session.time.busy, running), compaction: { state: {} } };
-    let stop, clock, read, cache, config, detail, expanded = false;
+    let stop, clock, read, cache, config, detail;
     let revision = 0;
     const closed = () => abort.signal.aborted;
 
@@ -122,7 +123,7 @@ function monitor(ctx, session, model, changed, startPoll = poll) {
         read?.abort();
         const { signal } = read = new AbortController();
         try {
-            const result = await history(ctx.client, id, state.turn.running, signal, cache, expanded);
+            const result = await history(ctx.client, id, state.turn.running, signal, cache);
             if (!result || signal.aborted) return;
             const { turn, past, stats, used } = result;
             if (turn.running) mergeLive(turn, state.turn);
@@ -133,7 +134,7 @@ function monitor(ctx, session, model, changed, startPoll = poll) {
             // The next turn can stop at this idle message, even for a long chat.
             if (!turn.running && turn.idleID && past) {
                 const timing = measure(turn, turn.end);
-                cache = { through: turn.idleID, total: past.total + (timing.total ?? 0),
+                cache = { ...chatTime(past, timing), through: turn.idleID, total: past.total + (timing.total ?? 0),
                     partial: past.partial || timing.missingSummary, stats, used };
             }
             changed();
@@ -174,7 +175,6 @@ function monitor(ctx, session, model, changed, startPoll = poll) {
 
     async function context() {
         if (!state.url || detail) return;
-        expanded = true;
         if (!state.past) refresh();
         if (!ctx.client.experimental?.session?.contextUsage) return;
         detail = true;
@@ -211,7 +211,7 @@ function monitor(ctx, session, model, changed, startPoll = poll) {
             state.turn = create(created, true);
             state.turn.lastTask = taskKey(state.reading);
             state.last = state.peak = state.reading = undefined;
-            state.past = undefined;
+            state.past = cache;
             if (state.url) refresh();
             return sync();
         }

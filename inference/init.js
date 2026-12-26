@@ -60,14 +60,14 @@ module.exports = plugin.defineWindow(ctx => {
         const url = target?.url;
         const running = !!target?.turn.running;
         const key = url ? url + "/" + running : "";
-        if (!url || !running) {
+        if (!url || (!running && !showAge())) {
             if (timer) task.cancel(timer);
             timer = null;
         } else if (!timer) {
             timer = task.spawn(async () => {
-                while (!disposed && target?.url && target.turn.running) {
-                    await task.wait(0.25);
-                    if (!disposed && target?.turn.running) changed();
+                while (!disposed && target?.url && (target.turn.running || showAge())) {
+                    await task.wait(target.turn.running ? 0.25 : 1);
+                    if (!disposed && (target?.turn.running || showAge())) changed();
                 }
             });
         }
@@ -85,10 +85,16 @@ module.exports = plugin.defineWindow(ctx => {
         return Server.RequestAsync("GET", path, null, { server: t.serverId, timeout: 5 });
     }
 
-    // Only fetch older pages on demand. Resume at the last successful page after a failure.
+    function showAge() {
+        return target?.hovered && !(prefs.Get().hidden || []).includes("chatTime");
+    }
+
+    // The inline clock needs all previous turns. When hidden, defer older pages to hover.
     function loadPast(t) {
         const past = t.past;
-        if (!t.hovered || !past?.cursor || past.pending || (prefs.Get().hidden || []).includes("chatTokens")) return;
+        const hidden = prefs.Get().hidden || [];
+        if (!past?.cursor || past.pending || !t.url) return;
+        if (hidden.includes("chatTime") && (!t.hovered || hidden.includes("chatTokens"))) return;
         past.pending = true;
         past.task = task.spawn(async () => {
             try {
@@ -146,7 +152,7 @@ module.exports = plugin.defineWindow(ctx => {
             if (!cursor) break;
             cursors.add(cursor);
         }
-        if (!current() || (!turn.start && !turn.sent && t.turn.start)) return;
+        if (!current() || (turn.start == null && turn.first == null && t.turn.start != null)) return;
         if (!past.cursor) past.seen.clear();
         if (turn.running) mergeLive(turn, t.turn);
         t.turn = turn;
@@ -237,8 +243,13 @@ module.exports = plugin.defineWindow(ctx => {
     }
 
     function begin(t, at) {
-        if (t.past && !t.turn.running) {
+        if (t.turn.running) return;
+        if (t.past) {
             const previous = measure(t.turn, at);
+            if (previous.activeMs != null) {
+                t.past.first ??= previous.first;
+                t.past.activeMs = (t.past.activeMs ?? 0) + previous.activeMs;
+            }
             t.past.total += previous.total ?? 0;
             t.past.partial ||= previous.missingSummary;
             t.past.through = t.turn.idleID;
@@ -250,7 +261,7 @@ module.exports = plugin.defineWindow(ctx => {
         t.turn = create(at, true);
         t.turn.lastTask = taskKey(t.reading);
         sync();
-        if (!t.past) refresh(t);
+        if (!t.past?.through) refresh(t);
     }
 
     function end(t, at, outcome) {
@@ -296,7 +307,12 @@ module.exports = plugin.defineWindow(ctx => {
     Sessions.Changed.Connect(session => {
         if (session.id === target?.id || !target) route(false);
     });
-    prefs.Changed.Connect(() => { route(false); observe(); redraw.Fire(); });
+    prefs.Changed.Connect(() => {
+        route(false);
+        if (target) loadPast(target);
+        observe();
+        sync();
+    });
     live.Changed.Connect(() => {
         const active = live.State() === "active";
         if (active !== connected) {
@@ -325,7 +341,7 @@ module.exports = plugin.defineWindow(ctx => {
                             loadPast(target);
                             target.compaction?.hover();
                         }
-                        changed();
+                        sync();
                     }, now));
         },
     });

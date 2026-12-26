@@ -1,3 +1,4 @@
+const { chatTime } = require("./turn");
 const { sum } = require("./slots");
 
 const count = n => n == null ? "–" : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -25,6 +26,15 @@ function elapsedTime(seconds) {
     return Math.floor(minutes / 60) + "h:" + String(minutes % 60).padStart(2, "0") + "m";
 }
 
+function clock(ms) {
+    if (ms == null) return "–";
+    const seconds = Math.floor(Math.max(0, ms) / 1000);
+    const minutes = Math.floor(seconds / 60);
+    const pad = n => String(n).padStart(2, "0");
+    const prefix = minutes < 60 ? String(minutes) : Math.floor(minutes / 60) + ":" + pad(minutes % 60);
+    return prefix + ":" + pad(seconds % 60);
+}
+
 function age(now, at) {
     const mins = Math.floor((now - at) / 60000);
     if (mins < 1) return "Just now";
@@ -38,6 +48,7 @@ function summary(state, timing) {
     const stats = state.compaction?.state;
     const turn = state.turn;
     const elapsed = elapsedTime(timing.elapsed);
+    const session = chatTime(state.past, timing);
     const done = !turn.running && timing.elapsed != null;
     const value = done && state.last ? state.last : state.reading;
     const slots = value?.slots || [];
@@ -49,11 +60,11 @@ function summary(state, timing) {
     const derived = value?.backend === "llama.cpp";
     const label = compacting ? "Compacting" : phase(turn, timing, value, live);
     return { label, live, speed: (speed != null && (derived || done) ? "≈ " : "") + rate(speed),
-        total, elapsed, done, value, slots, derived };
+        total, elapsed, session, active: clock(session.activeMs), done, value, slots, derived };
 }
 
 function details(state, timing, now, visible = () => true) {
-    const { elapsed, done, value, slots, total, derived } = summary(state, timing);
+    const { elapsed, session, active, done, value, slots, total, derived } = summary(state, timing);
     const turn = state.turn;
     const stats = visible("compaction") && state.compaction?.state;
     const rows = [];
@@ -72,8 +83,10 @@ function details(state, timing, now, visible = () => true) {
     if (timing.generation != null) row("generation", "Generation time", "≈ " + seconds(timing.generation));
     row("tools", "Tool execution", "≈ " + seconds(timing.tools));
     if (timing.average != null) row("average", "Average decode speed", "≈ " + rate(timing.average));
-    if (stats || visible("chatTokens")) {
+    if (stats || visible("chatTokens") || visible("chatTime")) {
         title("This chat");
+        row("chatTime", "Active time", active);
+        row("chatTime", "Since first message", clock(session.first == null ? null : now - session.first));
         const past = state.past;
         const known = past && !past.cursor;
         const chatTotal = known ? count(past.total + (timing.total ?? 0)) : "–";

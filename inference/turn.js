@@ -90,14 +90,15 @@ function ingest(turn, messages) {
         const message = messages[i];
         const time = message.time || {};
         if (message.type === "idle") {
-            if (turn.running || turn.steps.size || turn.summaries.size || turn.sent || turn.idleID) return i;
+            if (turn.running || turn.steps.size || turn.summaries.size || turn.first != null || turn.idleID) return i;
             turn.idleID = message.id;
             turn.end = time.created;
             turn.outcome = message.outcome;
             continue;
         }
-        if (turn.start && time.created < turn.start && message.type !== "user") return i;
-        if (message.type === "user" || message.type === "synthetic") turn.sent = time.created;
+        // A queued prompt can move the busy timestamp. Only an idle marker splits turns.
+        const at = activityTime(message);
+        if (at != null) turn.first = at;
         if (message.type === "compaction") {
             if (message.status === "completed") turn.summaries.set(message.id ?? time.created, count(message.tokens));
             if (turn.running && message.status === "running" && !turn.active) {
@@ -121,11 +122,38 @@ function ingest(turn, messages) {
     return -1;
 }
 
+function activityTime(message) {
+    const type = message.type;
+    if (type === "user" || type === "synthetic" || type === "assistant" || type === "compaction")
+        return message.time?.created;
+}
+
+// Walk backwards from each idle marker to the first message in that turn.
+// Keep the edge across pages. Starting a new interval skips the idle gap.
+function addTime(past, message) {
+    if (message.type === "idle") {
+        past.edge = message.time?.created;
+        return;
+    }
+    const at = activityTime(message);
+    if (at == null || past.edge == null || at > past.edge) return;
+    past.activeMs = (past.activeMs ?? 0) + (past.edge - at);
+    past.edge = past.first = at;
+}
+
+function chatTime(past, timing) {
+    if (!past || past.cursor) return {};
+    const first = past.first ?? timing.first;
+    if (first == null) return {};
+    return { first, activeMs: (past.activeMs ?? 0) + (timing.activeMs ?? 0) };
+}
+
 // OpenCode's session usage also includes background generation. Match the visible
 // turn totals instead, retaining only the subtotal and pagination metadata.
 function addHistory(past, messages, offset = 0) {
     for (let i = offset; i < messages.length; i++) {
         const m = messages[i];
+        addTime(past, m);
         if (m.type !== "assistant" && !(m.type === "compaction" && m.status === "completed")) continue;
         const n = count(m.tokens);
         if (n != null) past.total += n;
@@ -136,6 +164,7 @@ function addHistory(past, messages, offset = 0) {
 // A long history read can overlap new step events after a reconnect or tab change.
 // Merge by message ID so those events neither discard earlier pages nor add a step twice.
 function mergeLive(turn, live) {
+    if (live.start != null) turn.start = Math.min(live.start, turn.start ?? live.start);
     live.steps.forEach((step, id) => {
         const previous = turn.steps.get(id);
         if (previous && step.start == null) {
@@ -158,7 +187,8 @@ function mergeLive(turn, live) {
 
 function measure(turn, now) {
     const stop = turn.running ? now : turn.end;
-    const start = turn.start || turn.sent;
+    const firstMessage = turn.first ?? turn.start;
+    const start = turn.start == null ? firstMessage : Math.min(turn.start, firstMessage);
     let first, tokens, generation, timed = 0, pending = false;
     let provisional = false, summaryTokens = 0, missingSummary = false;
     turn.summaries.forEach(n => {
@@ -191,7 +221,9 @@ function measure(turn, now) {
     }
     const total = tokens != null || summaryTokens > 0 || turn.running ? (tokens || 0) + summaryTokens : undefined;
     return {
-        elapsed: start && stop ? Math.max(0, stop - start) / 1000 : undefined,
+        first: firstMessage,
+        activeMs: firstMessage != null && stop != null ? Math.max(0, stop - firstMessage) : undefined,
+        elapsed: start != null && stop != null ? Math.max(0, stop - start) / 1000 : undefined,
         generation: generation == null ? undefined : generation / 1000,
         tools: tools / 1000, working, tokens,
         requests: turn.steps.size, compactions: turn.summaries.size,
@@ -201,4 +233,4 @@ function measure(turn, now) {
     };
 }
 
-module.exports = { create, update, ingest, addHistory, measure, preview, mergeLive, taskKey };
+module.exports = { create, update, ingest, addHistory, chatTime, measure, preview, mergeLive, taskKey };

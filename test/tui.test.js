@@ -24,7 +24,7 @@ function host(list, baseURL = "http://127.0.0.2:8080/v1") {
     };
 }
 
-test("TUI defers older pages and counts each completed compaction once", async () => {
+test("TUI restores active time across older pages and reuses the previous idle boundary", async () => {
     const calls = [];
     const { client } = host(async ({ cursor }) => {
         calls.push(cursor);
@@ -32,20 +32,20 @@ test("TUI defers older pages and counts each completed compaction once", async (
             : { data: [idle, answer, prior], cursor: { next: "older" } };
     });
     const signal = new AbortController().signal;
-    const first = await history(client, session.id, false, signal);
-    assert.equal(first.past, undefined);
-    assert.equal(measure(first.turn, 4000).total, 21);
-    assert.deepEqual(calls, [undefined]);
-    const all = await history(client, session.id, false, signal, undefined, true);
+    const all = await history(client, session.id, false, signal);
+    assert.equal(measure(all.turn, 4000).total, 21);
     assert.equal(all.past.total, 26);
     assert.equal(all.stats.auto, 1);
     assert.equal(all.used, 251);
-    const cached = { through: prior.id, total: 26, stats: all.stats, used: 22 };
-    const next = await history(client, session.id, false, signal, cached, true);
+    assert.equal(all.past.activeMs, 400);
+    const cached = { ...all.past, stats: all.stats, used: 22 };
+    const next = await history(client, session.id, false, signal, cached);
+    assert.equal(next.past.activeMs, 400);
+    assert.equal(next.past.first, 500);
     assert.equal(next.past.total, 26);
     assert.equal(next.stats.total, 1);
     assert.equal(next.used, 251);
-    assert.deepEqual(calls, [undefined, undefined, "older", undefined]);
+    assert.deepEqual(calls, [undefined, "older", undefined]);
 });
 
 test("TUI tracks tools and reasoning across requests, replacing previews with saved usage", async t => {
@@ -66,6 +66,7 @@ test("TUI tracks tools and reasoning across requests, replacing previews with sa
     emit("execution.started", 5000);
     await flush();
     emit("step.started", 5100);
+    emit("execution.started", 5150);
     emit("reasoning.started", 5200);
     const reading = { status: "Online", backend: "Basalt",
         slots: [{ id: 0, taskID: 3, generated: 13, rate: 90, phase: "Generating" }] };
