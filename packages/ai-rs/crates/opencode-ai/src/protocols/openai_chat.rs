@@ -2253,9 +2253,9 @@ impl ParserState {
             };
         }
         let configured = self
-            .observed_reasoning_field
+            .configured_reasoning_field
             .as_deref()
-            .or(self.configured_reasoning_field.as_deref());
+            .or(self.observed_reasoning_field.as_deref());
         let mut de = serde_json::Deserializer::from_str(raw_str);
         let chunk = WireChatChunkSeed {
             configured_reasoning_field: configured,
@@ -2277,9 +2277,9 @@ impl ParserState {
 
     pub fn step(&mut self, raw: &Value, raw_str: &str) -> Result<Vec<StreamEvent>> {
         let configured = self
-            .observed_reasoning_field
+            .configured_reasoning_field
             .as_deref()
-            .or(self.configured_reasoning_field.as_deref());
+            .or(self.observed_reasoning_field.as_deref());
         let chunk = WireChatChunkSeed {
             configured_reasoning_field: configured,
         }
@@ -2313,7 +2313,8 @@ impl ParserState {
                 .as_object()
                 .and_then(|o| o.get("code"))
                 .and_then(Value::as_u64)
-                .and_then(|c| u16::try_from(c).ok());
+                .and_then(|c| u16::try_from(c).ok())
+                .filter(|c| (100..=599).contains(c));
             return Err(classify_provider_failure(ProviderFailureInput {
                 message: msg.to_owned(),
                 status,
@@ -2387,9 +2388,9 @@ impl ParserState {
             // 1. Reasoning delta & structured reasoning_details
             let scalar = match extract_reasoning_delta(
                 &mut delta,
-                self.observed_reasoning_field
+                self.configured_reasoning_field
                     .as_deref()
-                    .or(self.configured_reasoning_field.as_deref()),
+                    .or(self.observed_reasoning_field.as_deref()),
             ) {
                 Some((field, text)) => {
                     if self.observed_reasoning_field.is_none() {
@@ -2691,9 +2692,9 @@ impl ParserState {
 
     fn reasoning_delta_metadata(&self) -> Option<NativeMetadata> {
         let field = self
-            .observed_reasoning_field
+            .configured_reasoning_field
             .as_deref()
-            .or(self.configured_reasoning_field.as_deref())?;
+            .or(self.observed_reasoning_field.as_deref())?;
         let mut inner = Map::with_capacity(1);
         inner.insert("reasoningField".into(), Value::String(field.to_owned()));
         let mut meta = NativeMetadata::new();
@@ -2704,9 +2705,9 @@ impl ParserState {
     fn reasoning_final_metadata(&self) -> Option<NativeMetadata> {
         let mut inner = Map::new();
         if let Some(field) = self
-            .observed_reasoning_field
+            .configured_reasoning_field
             .as_deref()
-            .or(self.configured_reasoning_field.as_deref())
+            .or(self.observed_reasoning_field.as_deref())
         {
             inner.insert("reasoningField".into(), Value::String(field.to_owned()));
         }
@@ -3376,6 +3377,140 @@ there"));
         assert!(
             !serialized.contains("\"cache_control\""),
             "unexpected cache_control in {serialized}"
+        );
+    }
+
+    #[test]
+    fn configured_reasoning_field_wins_over_observed_fallback() {
+        use crate::provider::ModelDefinition;
+        use crate::schema::options::Compatibility;
+
+        let chunks = [
+            r#"{"choices":[{"delta":{"reasoning_content":"fallback"}}]}"#,
+            r#"{"choices":[{"delta":{"thought":"primary","reasoning_content":"ignored"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        ];
+        for use_value_step in [false, true] {
+            let model = Provider::builder("custom")
+                .base_url("https://api.example.test/v1")
+                .api(api())
+                .build_builtin()
+                .try_model_with(
+                    "m",
+                    ModelDefinition::default().compatibility(Compatibility {
+                        reasoning_field: Some("thought".into()),
+                        ..Compatibility::default()
+                    }),
+                )
+                .unwrap();
+            let mut state = ParserState::from_request(&Request::prompt(model, "hi"));
+            let mut out = VecDeque::new();
+            for raw in chunks {
+                if use_value_step {
+                    let parsed: Value = serde_json::from_str(raw).unwrap();
+                    out.extend(state.step(&parsed, raw).unwrap());
+                } else {
+                    state.step_str_into(raw, &mut out).unwrap();
+                }
+            }
+            out.extend(state.finalize().unwrap());
+
+            let deltas: Vec<_> = out
+                .iter()
+                .filter_map(|ev| match ev {
+                    StreamEvent::ReasoningDelta(d) => Some((
+                        d.text.as_str(),
+                        d.native
+                            .as_ref()
+                            .and_then(|m| m.get("custom"))
+                            .and_then(|m| m.get("reasoningField"))
+                            .and_then(Value::as_str),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                deltas,
+                vec![("fallback", Some("thought")), ("primary", Some("thought"))]
+            );
+
+            let end_field = out.iter().find_map(|ev| match ev {
+                StreamEvent::ReasoningEnd(e) => e
+                    .native
+                    .as_ref()
+                    .and_then(|m| m.get("custom"))
+                    .and_then(|m| m.get("reasoningField"))
+                    .and_then(Value::as_str),
+                _ => None,
+            });
+            assert_eq!(end_field, Some("thought"));
+        }
+    }
+
+    #[test]
+    fn classifies_string_message_less_and_numeric_status_stream_errors() {
+        fn stream_error(frame: &str) -> AiError {
+            let mut state = test_state();
+            let mut out = VecDeque::new();
+            state.step_str_into(frame, &mut out).unwrap_err()
+        }
+
+        let string_frame = r#"{"error":"Rate limit exceeded"}"#;
+        let string_error = stream_error(string_frame);
+        assert!(matches!(
+            string_error.reason(),
+            AiErrorReason::RateLimit { .. }
+        ));
+        assert_eq!(string_error.message(), "Rate limit exceeded");
+        assert_eq!(string_error.body(), Some(string_frame));
+        assert!(string_error.is_retryable());
+
+        let message_less_frame = r#"{"error":{"code":502,"details":{"opaque":true}}}"#;
+        let message_less_error = stream_error(message_less_frame);
+        assert!(matches!(
+            message_less_error.reason(),
+            AiErrorReason::Provider {
+                problem: ProviderProblem::Internal,
+                ..
+            }
+        ));
+        assert_eq!(message_less_error.message(), "OpenAI Chat stream error");
+        assert_eq!(message_less_error.body(), Some(message_less_frame));
+        assert!(message_less_error.is_retryable());
+
+        for code in [0, 1261, 400003] {
+            let overflow_frame =
+                format!(r#"{{"error":{{"code":{code},"type":"context_length_exceeded"}}}}"#);
+            let overflow_error = stream_error(&overflow_frame);
+            assert!(overflow_error.is_context_overflow(), "code {code}");
+            assert!(!overflow_error.is_retryable(), "code {code}");
+            assert_eq!(overflow_error.body(), Some(overflow_frame.as_str()));
+        }
+
+        let normal_frame =
+            r#"{"error":{"code":429,"message":"Slow down","details":{"opaque":true}}}"#;
+        let normal_error = stream_error(normal_frame);
+        assert!(matches!(
+            normal_error.reason(),
+            AiErrorReason::RateLimit { .. }
+        ));
+        assert_eq!(normal_error.message(), "Slow down");
+        assert_eq!(normal_error.body(), Some(normal_frame));
+        assert!(normal_error.is_retryable());
+
+        let mut state = test_state();
+        let mut out = VecDeque::new();
+        state
+            .step_str_into(
+                r#"{"choices":[{"delta":{"content":"Hello"},"finish_reason":"stop"}]}"#,
+                &mut out,
+            )
+            .unwrap();
+        out.extend(state.finalize().unwrap());
+        assert!(
+            out.iter().any(
+                |event| matches!(event, StreamEvent::TextDelta(delta) if delta.text == "Hello")
+            )
         );
     }
 }
