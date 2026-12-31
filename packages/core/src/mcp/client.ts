@@ -5,6 +5,7 @@ import { unrealCapture } from "./unreal.js"
 import {
   type AuthProvider,
   Client,
+  InMemoryResponseCacheStore,
   InsufficientScopeError,
   OAuthError,
   OAuthErrorCode,
@@ -314,8 +315,9 @@ export interface Connection {
   readonly instructions: string | undefined
   readonly tools: () => Effect.Effect<Tool[], Error>
   readonly prompts: () => Effect.Effect<Prompt[], Error>
-  readonly resources: (options?: { readonly refresh?: boolean }) => Effect.Effect<Resource[], Error>
-  readonly resourceTemplates: (options?: { readonly refresh?: boolean }) => Effect.Effect<ResourceTemplateType[], Error>
+  readonly invalidateResources: () => void
+  readonly resources: () => Effect.Effect<Resource[], Error>
+  readonly resourceTemplates: () => Effect.Effect<ResourceTemplateType[], Error>
   /** Resolves to undefined when the server does not advertise resources. */
   readonly readResource: (
     input: { readonly uri: string } & PerRequest,
@@ -473,7 +475,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
       Schedule.max([Schedule.exponential("250 millis", 4), Schedule.recurs(2)]).pipe(
         Schedule.setInputType<E>(),
         Schedule.while(({ input, now, duration }) =>
-          !isTransient(input) || now + Duration.toMillis(duration) >= deadline
+          !isTransient(negotiated(input)) || now + Duration.toMillis(duration) >= deadline
             ? Effect.succeed(false)
             : Effect.logWarning(`retrying ${what}`, { server, error: describe(input) }).pipe(Effect.as(true)),
         ),
@@ -490,7 +492,9 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
     const context = yield* Effect.context()
     const runFork = Effect.runForkWith(context)
     const runPromise = Effect.runPromiseWith(context)
+    const cache = new InMemoryResponseCacheStore()
     const client = new Client(options.clientInfo ?? { name: "opencode", version: "unknown" }, {
+      responseCacheStore: cache,
       capabilities: {
         ...(elicitation ? { elicitation: { form: {}, url: {} } } : {}),
         // Legacy era only: roots are deprecated as of 2026-07-28 and modern servers cannot request them.
@@ -506,10 +510,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
             }
           : {}),
       },
-      versionNegotiation: negotiation(
-        protocol,
-        Math.min(yield* ProbeTimeout, timeout?.startup ?? DEFAULT_STARTUP_TIMEOUT),
-      ),
+      versionNegotiation: negotiation(protocol, Math.min(yield* ProbeTimeout, Math.max(1, Math.floor(startup / 2)))),
       listChanged: {
         tools: listChanged("tools"),
         prompts: listChanged("prompts"),
@@ -579,7 +580,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
       try: (signal) => client.connect(transport, { timeout: startup, signal }),
       catch: (error) => error,
     }).pipe(Effect.onError(() => Effect.promise(() => transport.close()).pipe(Effect.ignore)))
-    return client
+    return { client, cache }
   })
 
   // Legacy era only: the transport holds the Mcp-Session-Id the server minted, and the server answering
@@ -692,7 +693,9 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
             protocol === "auto" &&
             error instanceof SdkError &&
             (error.code === SdkErrorCode.RequestTimeout ||
-              (error instanceof SdkHttpError && error.code === SdkErrorCode.EraNegotiationFailed)),
+              (error instanceof SdkHttpError &&
+                error.code === SdkErrorCode.EraNegotiationFailed &&
+                error.status >= 500)),
           (error) =>
             Clock.currentTimeMillis.pipe(
               Effect.flatMap((now) => (now < deadline ? open(url, "legacy", deadline - now) : Effect.fail(error))),
@@ -714,7 +717,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
     )
   }).pipe(Effect.exit)
   if (Exit.isSuccess(exit)) {
-    const client = exit.value
+    const { client, cache } = exit.value
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         // Close only aborts streams; the legacy session lives on until the server expires it unless
@@ -904,9 +907,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
                 name: input.name,
                 arguments: input.arguments,
                 cursor,
-                ...(initial && typeof input.cursor === "string"
-                  ? { maxAgeMs: input.maxAgeMs ?? REPLAY_LIMIT_MS }
-                  : {}),
+                ...(initial && typeof input.cursor === "string" ? { maxAgeMs: input.maxAgeMs ?? REPLAY_LIMIT_MS } : {}),
               }
               const request = Effect.tryPromise({
                 try: (signal) =>
@@ -969,8 +970,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
               initial = false
               cursor = result.cursor
               yield* Effect.forEach(messages, (message) => Queue.offer(queue, message), { discard: true })
-              if (!result.hasMore || !progress)
-                yield* Effect.sleep(Math.max(POLL_INTERVAL_FLOOR_MS, result.nextPollMs))
+              if (!result.hasMore || !progress) yield* Effect.sleep(Math.max(POLL_INTERVAL_FLOOR_MS, result.nextPollMs))
             }
           }).pipe(
             Effect.tapError((error) =>
@@ -1122,24 +1122,20 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
               client.listPrompts(undefined, { ...catalog, cacheMode: "bypass", signal }),
             ).pipe(Effect.map((r) => r.prompts))
           : Effect.succeed([]),
-      resources: (options) =>
+      invalidateResources: () => {
+        cache.evict("resources/list")
+        cache.evict("resources/templates/list")
+      },
+      resources: () =>
         advertised("resources")
-          ? read("list MCP resources", (signal) =>
-              client.listResources(undefined, {
-                ...catalog,
-                ...(options?.refresh ? { cacheMode: "refresh" as const } : {}),
-                signal,
-              }),
-            ).pipe(Effect.map((r) => r.resources))
+          ? read("list MCP resources", (signal) => client.listResources(undefined, { ...catalog, signal })).pipe(
+              Effect.map((r) => r.resources),
+            )
           : Effect.succeed([]),
-      resourceTemplates: (options) =>
+      resourceTemplates: () =>
         advertised("resources")
           ? read("list MCP resource templates", (signal) =>
-              client.listResourceTemplates(undefined, {
-                ...catalog,
-                ...(options?.refresh ? { cacheMode: "refresh" as const } : {}),
-                signal,
-              }),
+              client.listResourceTemplates(undefined, { ...catalog, signal }),
             ).pipe(Effect.map((r) => r.resourceTemplates))
           : Effect.succeed([]),
       readResource: (input) => {
